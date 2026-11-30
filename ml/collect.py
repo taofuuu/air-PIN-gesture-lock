@@ -27,7 +27,7 @@ from pathlib import Path
 
 RATE_HZ = 100
 LEAD_IN = 5
-MIN_SAMPLES, MAX_SAMPLES = 30, 200  # 0.3-2.0 s; 200 is also the recording buffer in gesture.c
+MIN_SAMPLES, MAX_RECORDING_SAMPLES = 30, 6 * RATE_HZ  # 0.3-6.0 s, room for a secret gesture; train.py has its own limit
 STUCK_SAMPLES = 10 * RATE_HZ
 HEADER = ["ax", "ay", "az", "gx", "gy", "gz", "btn"]
 DATA = Path(__file__).parent / "data"
@@ -121,10 +121,11 @@ def main():
             gesture = queue[-1]  # stays at the end until kept, so a rejected one is asked again
             print(f"\n[{total - len(queue) + 1}/{total}]  next: {gesture.upper()}")
             print("  press and hold the button, do the gesture, release")
+            print("  vary its speed and size on purpose: slow, quick, small, big")
             rows = next(takes)
             n = sum(row[6] for row in rows)
-            if not MIN_SAMPLES <= n <= MAX_SAMPLES:
-                print(f"  {n / RATE_HZ:.2f} s is outside {MIN_SAMPLES / RATE_HZ}-{MAX_SAMPLES / RATE_HZ} s, try again")
+            if not MIN_SAMPLES <= n <= MAX_RECORDING_SAMPLES:
+                print(f"  {n / RATE_HZ:.2f} s is outside {MIN_SAMPLES / RATE_HZ}-{MAX_RECORDING_SAMPLES / RATE_HZ} s, try again")
                 continue
             if input(f"  {n / RATE_HZ:.2f} s   Enter = keep, d = discard: ").strip().lower() != "d":
                 print(f"  saved {save(rows, gesture, args.person)}")

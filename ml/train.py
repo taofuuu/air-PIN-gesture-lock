@@ -16,10 +16,13 @@ from pathlib import Path
 
 import numpy as np
 
-from collect import MAX_SAMPLES, RATE_HZ
+from collect import RATE_HZ
 from dataset import load
 
 GESTURES = ["up", "down", "left", "right"]  # the order of gesture_t in gesture.h
+# The model's input, 2 s, which also sizes the firmware's recording buffer. Kept apart from collect.py's
+# recording limit, so longer recordings can't change the network on the board.
+MAX_SAMPLES = 2 * RATE_HZ
 FOLDS = 5
 EPOCHS = 150
 STROKES_KEPT = 0.98  # share of correctly classified strokes the unsure threshold must let through
@@ -40,6 +43,11 @@ def preprocess(r):
     for y, z in ((1, 2), (4, 5)):  # accel, then gyro
         x[:, y], x[:, z] = c * x[:, y] - s * x[:, z], s * x[:, y] + c * x[:, z]
     return np.pad(x, ((0, MAX_SAMPLES - len(x)), (0, 0))).T
+
+
+def skip_long(recordings):
+    """The recordings that fit the model's input. Longer ones, such as slow strokes or secret gestures, are left out."""
+    return [r for r in recordings if len(r.samples) <= MAX_SAMPLES]
 
 
 def batch(recordings):
@@ -129,7 +137,10 @@ def export(model, threshold):
 
 def main():
     import torch
-    _, recordings = load()
+    _, loaded = load()
+    recordings = skip_long(loaded)
+    if len(recordings) < len(loaded):
+        print(f"skipped {len(loaded) - len(recordings)} recordings longer than {MAX_SAMPLES / RATE_HZ} s")
     strokes = [r for r in recordings if r.gesture in GESTURES]
     if {r.gesture for r in strokes} != set(GESTURES):
         raise SystemExit(f"ml/data/ needs recordings of all of {GESTURES}")

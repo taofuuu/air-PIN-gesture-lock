@@ -7,7 +7,7 @@ import numpy as np
 
 from collect import recordings, save
 from dataset import Recording, load, read
-from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess
+from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess, skip_long
 
 
 def line(btn, v=0):
@@ -78,6 +78,11 @@ class Preprocess(unittest.TestCase):
         self.assertEqual(x.shape, (6, MAX_SAMPLES))
         np.testing.assert_allclose(x[:, 0], self.samples[0] / 32768)
         self.assertFalse(x[:, 60:].any())
+
+    def test_skips_recordings_longer_than_2_s(self):
+        lengths = [30, 200, 201, 600]  # samples at 100 Hz
+        kept = skip_long([self.rec(np.zeros((n, 6), np.int16)) for n in lengths])
+        self.assertEqual([len(r.samples) for r in kept], [30, 200])
 
 
 class OneMovement(unittest.TestCase):
