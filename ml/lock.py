@@ -1,8 +1,8 @@
 """A model of the secret-gesture lock, with the two operations the STM32 will get: enrol and read.
 
-Backed by DTW for now: a recording is compared with each user's five enrolment tries. A junk check
-runs first, so read answers unsure for junk, and enrol refuses a junk try, a try unlike the others,
-or a gesture too close to a common shape.
+Backed by DTW, which compares a recording with each user's five enrolment tries, or by the network
+in network.py. A junk check runs first, so read answers unsure for junk, and enrol refuses a junk
+try, a try unlike the others, or a gesture too close to a common shape.
 """
 from enum import Enum
 from typing import NamedTuple
@@ -74,28 +74,46 @@ def dtw(a, b):
     return d[-1] / len(a)
 
 
-def distance(path, paths):
-    """How far a tip path is from a gesture's tries: the mean, so one sloppy try can't decide it."""
-    return np.mean([dtw(path, p) for p in paths])
+class Dtw:
+    """A backend for Lock comparing tip paths with DTW. It keeps recordings as their tip paths, and
+    two sets of recordings are as far apart as the mean DTW distance between their paths, so one
+    sloppy try can't decide it.
+    """
+
+    def prepare(self, samples):
+        return tip_path(samples)
+
+    def combine(self, prepared):
+        return list(prepared)
+
+    def distance(self, a, b):
+        return np.mean([dtw(p, q) for p in a for q in b])
 
 
 class Lock:
     """Holds at most one secret gesture per user.
 
+    The backend turns recordings into what it compares and measures how far apart two of those are,
+    with prepare(samples), combine(prepared) and distance(a, b): Dtw, or network.Network.
     Every check but the match threshold is off until given its limit, so whoever builds a lock
-    states each limit it relies on. The limits are tuned on held-out recordings (#16).
+    states each limit it relies on. The limits are in the backend's distance and tuned on held-out
+    recordings (#16).
     """
 
-    def __init__(self, threshold, consistency_limit=np.inf, common_shapes=(), common_shape_limit=-np.inf,
+    def __init__(self, backend, threshold, consistency_limit=np.inf, common_shapes=(), common_shape_limit=-np.inf,
                  min_travel=0.0, max_twist_share=1.0):
-        self.threshold = threshold  # the largest DTW distance that still opens
+        self.backend = backend
+        self.threshold = threshold  # the largest distance that still opens
         self.consistency_limit = consistency_limit  # the largest distance of a try from the other four
-        # raw recordings of the short gesture types an attacker tries first, and the distance within
-        # which one of them makes a gesture too common
-        self.common_shapes = [tip_path(s) for s in common_shapes]
+        # one list of raw recordings per short gesture type an attacker tries first, and the distance
+        # within which one of them makes a gesture too common
+        self.common_shapes = [self.combined(recordings) for recordings in common_shapes]
         self.common_shape_limit = common_shape_limit
         self.min_travel, self.max_twist_share = min_travel, max_twist_share  # the junk check's, see is_junk
-        self.secret_gestures = {}   # user -> tip paths of their five tries
+        self.secret_gestures = {}   # user -> their five tries, as the backend combined them
+
+    def combined(self, recordings):
+        return self.backend.combine([self.backend.prepare(s) for s in recordings])
 
     def enrol(self, user, tries):
         """Store the user's secret gesture from five tries' raw samples, replacing any earlier one.
@@ -107,15 +125,16 @@ class Lock:
         for number, samples in enumerate(tries, 1):
             if is_junk(samples, self.min_travel, self.max_twist_share):
                 return Refusal(JUNK_TRY, number)
-        paths = [tip_path(t) for t in tries]
-        apart = [distance(p, paths[:i] + paths[i + 1:]) for i, p in enumerate(paths)]
+        combine, distance = self.backend.combine, self.backend.distance
+        prepared = [self.backend.prepare(t) for t in tries]
+        apart = [distance(combine([p]), combine(prepared[:i] + prepared[i + 1:])) for i, p in enumerate(prepared)]
         worst = int(np.argmax(apart))  # one bad try pulls the others' distances up too, but less
         if apart[worst] > self.consistency_limit:
             return Refusal(MISMATCHED_TRY, worst + 1)
-        # measured as read would measure a common shape performed at the door
-        if any(distance(shape, paths) <= self.common_shape_limit for shape in self.common_shapes):
+        secret = combine(prepared)
+        if any(distance(shape, secret) <= self.common_shape_limit for shape in self.common_shapes):
             return Refusal(COMMON_SHAPE)
-        self.secret_gestures[user] = paths
+        self.secret_gestures[user] = secret
 
     def read(self, samples):
         """The user whose secret gesture this recording is, None for no match, or UNSURE for junk.
@@ -124,7 +143,7 @@ class Lock:
         """
         if is_junk(samples, self.min_travel, self.max_twist_share):
             return UNSURE
-        path = tip_path(samples)
-        apart = {user: distance(path, paths) for user, paths in self.secret_gestures.items()}
+        performed = self.combined([samples])
+        apart = {user: self.backend.distance(performed, g) for user, g in self.secret_gestures.items()}
         nearest = min(apart, key=apart.get, default=None)
         return nearest if nearest is not None and apart[nearest] <= self.threshold else None
