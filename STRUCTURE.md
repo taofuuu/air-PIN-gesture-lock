@@ -45,7 +45,9 @@ air-PIN-gesture-lock/
 └── ml/                       training on the PC                          ML
     ├── collect.py            records labelled gestures from the Nucleo's USB serial
     ├── dataset.py            loads ml/data/ as raw recordings for training
+    ├── lock.py               model of the secret-gesture lock: enrol and read, with DTW
     ├── test_pipeline.py      python -m unittest discover ml
+    ├── test_lock.py          the lock model's tests, on made-up recordings
     ├── requirements.txt      pip install -r ml/requirements.txt
     ├── train.py              trains, evaluates and exports the model
     ├── data/                 one folder per gesture, one CSV per recording;
