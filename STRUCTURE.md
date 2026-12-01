@@ -46,13 +46,14 @@ air-PIN-gesture-lock/
     ├── collect.py            records labelled gestures from the Nucleo's USB serial
     ├── dataset.py            loads ml/data/ as raw recordings for training
     ├── lock.py               model of the secret-gesture lock: enrol and read, with DTW or the network
-    ├── network.py            the network that describes secret gestures, behind the same lock
-    ├── evaluate.py           rounds holding out one person each: tunes the lock's limits and reports
+    ├── network.py            the network that describes secret gestures and its training, behind the same lock
+    ├── evaluate.py           rounds holding out one person each: trains the network, tunes both backends'
+    │                         limits and reports them side by side against the ship targets
     ├── test_pipeline.py      python -m unittest discover ml
     ├── test_lock.py          the lock model's tests, on made-up recordings
     ├── test_evaluate.py      nothing held out in a round reaches its training part
     ├── requirements.txt      pip install -r ml/requirements.txt
-    ├── train.py              trains, evaluates and exports the model
+    ├── train.py              trains, evaluates and exports the four-stroke classifier
     ├── data/                 one folder per gesture, one CSV per recording;
     │                         folders starting with _ are for evaluation only
     └── model/                exported model that gesture.c is generated from

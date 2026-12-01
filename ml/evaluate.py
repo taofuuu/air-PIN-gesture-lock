@@ -1,13 +1,17 @@
 """The honest test of the secret-gesture lock: rounds that each hold out one whole person.
 
-    python ml/evaluate.py      tunes DTW's limits on ml/data/ and prints the report
+    python ml/evaluate.py      trains the network in every round on ml/data/, tunes its limits and
+                               DTW's, and prints the report ending in pass or fail on each ship target
 
 Long gestures are in folders named after their inventor (toa_circle_zigzag), copies of one in
 _copies/<its folder>; every other folder not starting with "_" is a short gesture type. Each round
-enrols the held-out person's long gestures as separate users, redoing any try the lock asks for again
-as a user would, and reads their remaining tries, other people's held-out long gestures, and the
-held-out person's short gestures and junk. The limits are tuned on all rounds together, then the
-report runs every round through the lock model with them.
+trains a fresh network on its training part only, enrols the held-out person's long gestures as
+separate users, redoing any try the lock asks for again as a user would, and reads their remaining
+tries, other people's held-out long gestures, and the held-out person's short gestures and junk. The
+network's limits are tuned on all rounds together, then DTW's, with DTW's match threshold moved so
+it rejects users' own performances as often as the network does. The report runs every round through
+the lock model with each backend and its limits, side by side. Needs PyTorch, imported late so the
+tests run without it.
 """
 import itertools
 import random
@@ -28,6 +32,7 @@ SAME_TRY_FAILS = 3  # ADR 0004: then the tries so far are thrown away; here the 
 GENUINE = "genuine"
 OTHERS, COMMON, JUNK = KINDS = "other people's gestures", "common shapes", "junk"  # kinds of impostor
 TARGET = 0.01  # ship target: at most 1% of each kind of impostor opens the lock
+REJECTS = 0.1  # ship target: at most 10% of a user's own performances fail to open it
 # The junk check's limits are listed from ADR 0004's starting values outwards, so a tie keeps the nearest.
 # Neither switches its rule off: false accepts and rejects alone can't tell unsure from no match.
 # shortcut: a coarse grid, the enrolment checks only at the limits that would refuse these shares of
@@ -107,6 +112,20 @@ def join(parts):
 
 def common_shapes(r):
     return [[x.samples for x in recordings] for recordings in r.shapes.values()]
+
+
+def trained(r):
+    """A network trained on this round's training part only, behind a Network backend.
+
+    Its classes are the short gesture types, the training people's real long gestures, and each
+    distinct sequence of joined gestures. The held-out person's recordings, which are the enrolment
+    recordings here, never reach it (ADR 0005).
+    """
+    from network import Network, fit
+    classes = [x.gesture for x in r.train] + [tuple(p.gesture for p in parts) for parts in r.joined]
+    paths = [tip_path(x.samples) for x in r.train] + [join(parts) for parts in r.joined]
+    number = {}
+    return Network(fit(paths, [number.setdefault(c, len(number)) for c in classes]))
 
 
 def enrol_with_redos(lock, available):
@@ -241,6 +260,22 @@ def tune(scored):
     return best[1]
 
 
+def matched(scored, limits, share):
+    """The match threshold at which the lock, with these other limits, rejects this share of genuine
+    reads, as near as the reads allow. Unsure reads and refused users reject at any threshold, so if
+    they are more than the share, the tightest threshold that opens all the others is as near as it gets.
+    """
+    near, genuine = map(np.concatenate, zip(*(
+        s.nearest(**{k: v for k, v in limits.items() if k != "threshold"}) for s in scored)))
+    kept = np.sort(near[genuine])
+    return np.r_[-np.inf, kept][min(len(kept) - round(share * len(kept)), np.isfinite(kept).sum())]
+
+
+def rejected(count):
+    """The share of users' own performances that failed to open the lock: no match or unsure."""
+    return (count["no match"] + count["unsure"]) / max(count["genuine"], 1)
+
+
 def run(r, backend, limits):
     """What the lock model does in one round with these limits: how often each outcome happened."""
     lock = Lock(backend, common_shapes=common_shapes(r), **limits)
@@ -269,47 +304,84 @@ def run(r, backend, limits):
     return count
 
 
-def show(title, count, seconds):
+def rows(count):
+    """One backend's counts as the report's lines, label -> value."""
     def of(k, n):
         return f"{k}/{n}" + (f" = {k / n:.1%}" if n else "")
 
     genuine = count["genuine"]
-    rows = [("false rejects", f"{of(count['no match'] + count['unsure'], genuine)}"
-                              f"  (no match {count['no match']}, unsure {count['unsure']})"),
-            *((f"false accepts, {kind}", of(count[kind + " opened"], count[kind])) for kind in KINDS),
-            ("wrongly credited users", of(count["wrong user"], genuine)),
-            ("refused at enrolment", ", ".join(f"{reason} {count['refused: ' + reason]}"
-                                               for reason in (COMMON_SHAPE, MISMATCHED_TRY, JUNK_TRY))
-             + f", of {count['users']}"),
-            ("tries redone at enrolment", str(count["redone tries"])),
-            ("copies that opened", of(count["copies opened"], count["copies"]) + "  (reported, not a ship target)"),
-            ("twisted, nearest common shape its own stroke", of(count["twisted nearest own stroke"], count["twisted"]))]
+    return {"false rejects": of(count["no match"] + count["unsure"], genuine),
+            "  of them no match": str(count["no match"]),
+            "  of them unsure": str(count["unsure"]),
+            **{f"false accepts, {kind}": of(count[kind + " opened"], count[kind]) for kind in KINDS},
+            "wrongly credited users": of(count["wrong user"], genuine),
+            **{f"refused at enrolment, {reason}": of(count["refused: " + reason], count["users"])
+               for reason in (COMMON_SHAPE, MISMATCHED_TRY, JUNK_TRY)},
+            "tries redone at enrolment": str(count["redone tries"]),
+            "copies that opened (not a ship target)": of(count["copies opened"], count["copies"]),
+            "twisted, nearest common shape its own stroke": of(count["twisted nearest own stroke"], count["twisted"])}
+
+
+def show(title, counts, seconds):
+    """One round's or the total's report, a column for each backend's counts."""
+    columns = [rows(count) for count in counts.values()]
+    print(f"\n{title}\n  {'':<46}" + "".join(f"{name:<22}" for name in counts))
+    for label in columns[0]:
+        print(f"  {label:<46}" + "".join(f"{column[label]:<22}" for column in columns))
     if seconds:
-        rows.append(("long gesture length", f"median {np.median(seconds):.1f} s, "
-                                            f"95th percentile {np.percentile(seconds, 95):.1f} s"))
-    print(f"\n{title}")
-    for label, value in rows:
-        print(f"  {label:<46}{value}")
+        print(f"  {'long gesture length':<46}median {np.median(seconds):.1f} s, "
+              f"95th percentile {np.percentile(seconds, 95):.1f} s")
 
 
-def evaluate(recordings, backend):
-    """Tune the lock's limits for this backend on every round, then print the report."""
+def verdict(network, dtw):
+    """Pass or fail on each ship target (ADR 0006: the lock's strength is its false-accept rate)."""
+    def opened(count):
+        return sum(count[kind + " opened"] for kind in KINDS)
+
+    beats_dtw = opened(network) < opened(dtw)
+    targets = [(f"at most {REJECTS:.0%} of users' own performances fail to open the lock", rejected(network) <= REJECTS),
+               *((f"at most {TARGET:.0%} of {kind} open it", network[kind + " opened"] <= TARGET * network[kind])
+                 for kind in KINDS),
+               (f"fewer false accepts than DTW ({opened(network)} against {opened(dtw)}), with DTW rejecting users' "
+                f"own performances as often ({rejected(dtw):.1%} against the network's {rejected(network):.1%})",
+                beats_dtw)]
+    print("\nship targets")
+    for target, met in targets:
+        print(f"  {'pass' if met else 'FAIL'}  {target}")
+    if not beats_dtw:
+        print("\nDTW does at least as well as the network: reopen ADR 0004 instead of shipping the network.")
+
+
+def evaluate(recordings):
+    """Train the network in every round, tune its limits and DTW's on all rounds, then print the report."""
     split = [r for r in rounds(recordings) if r.users]  # a person with no long gestures has nothing to enrol
     if not split:
         raise SystemExit("No long gestures to enrol: record them first (#13).")
-    print(f"tuning on {len(split)} rounds", flush=True)
-    limits = tune([Scored(r, backend) for r in split])
-    print("\nlimits:", ", ".join(f"{k} {v:.4g}" for k, v in limits.items()))
-    total, everyone = Counter(), []
+    networks = []
     for r in split:
-        count = run(r, backend, limits)
+        print(f"training the network without {r.person}", flush=True)
+        networks.append(trained(r))
+    print(f"tuning the network on {len(split)} rounds", flush=True)
+    limits = {"network": tune([Scored(r, b) for r, b in zip(split, networks)])}
+    counts = [{"network": run(r, b, limits["network"])} for r, b in zip(split, networks)]
+    print(f"tuning DTW on {len(split)} rounds", flush=True)
+    scored = [Scored(r, Dtw()) for r in split]
+    limits["DTW"] = tune(scored)
+    limits["DTW"]["threshold"] = matched(scored, limits["DTW"], rejected(sum((c["network"] for c in counts), Counter())))
+    for r, count in zip(split, counts):
+        count["DTW"] = run(r, Dtw(), limits["DTW"])
+    for name, chosen in limits.items():
+        print(f"\n{name} limits:", ", ".join(f"{k} {v:.4g}" for k, v in chosen.items()))
+    total, everyone = {name: Counter() for name in limits}, []
+    for r, count in zip(split, counts):
         seconds = [len(x.samples) / RATE_HZ for recordings in r.users.values() for x in recordings]
         show(f"{r.person} held out", count, seconds)
-        total += count
+        for name in total:
+            total[name] += count[name]
         everyone += seconds
     show("total", total, everyone)
+    verdict(total["network"], total["DTW"])
 
 
 if __name__ == "__main__":
-    print("DTW")
-    evaluate(load()[1], Dtw())
+    evaluate(load()[1])
