@@ -26,7 +26,7 @@ Pins are fixed in the CubeMX `.ioc`; keep this table in sync with it.
 | MPU-6050 | VCC / GND | 3V3 / GND |
 | KY-004 | S | D4 (PB5), GPIO input with pull-up, low while pressed |
 | KY-004 | + (middle pin) / - | 3V3 / GND |
-| KY-019 | S | D7 (PA8), GPIO output; only the HwTest firmware sets it up so far, not the `.ioc` |
+| KY-019 | S | D7 (PA8), GPIO output, high = relay on |
 | KY-019 | + / - | 5V / GND |
 | ESP32 | RX / TX / GND | TBD (UART TX / RX, not USART2) / GND |
 
@@ -51,7 +51,7 @@ the on-board ST-LINK.
 
 | Build configuration | Firmware |
 |---------------------|----------|
-| Debug, Release | the lock |
+| Debug, Release | the lock; for now any gesture the model is sure of opens it for 3 s (`UNLOCK_ON_ANY_GESTURE` in `main.c`) |
 | Collect | streams samples and the button for `ml/collect.py` |
 | GestureTest | hold, gesture, release: prints the gesture ID and how long the model took |
 | HwTest | no model: a button click opens the relay for 3 s, and the gyro and button are printed |

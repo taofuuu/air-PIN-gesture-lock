@@ -25,6 +25,7 @@
 #include "button.h"
 #include "gesture.h"
 #include "imu.h"
+#include "relay.h"
 #include "tool.h"
 /* USER CODE END Includes */
 
@@ -38,6 +39,10 @@
 #define SAMPLE_PERIOD_MS 10
 #define MAX_READ_FAILS   10  // consecutive failed reads before re-running imu_init()
 #define RESULT_SLOTS     4   // gestures kept before the list is sent one last time and cleared
+// shortcut: any gesture the model is sure of opens the lock, to test the relay end to end before
+// pin.c exists. Anyone who makes one clean stroke gets in: set this to 0 once pin_add() == PIN_OK
+// opens it instead.
+#define UNLOCK_ON_ANY_GESTURE 1
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -91,10 +96,16 @@ static void send_results(void)
 /* Classifies the recording just finished, stores the result and sends the list. */
 static void finish_gesture(void)
 {
-  results[result_count++] = gesture_classify(recording, recorded);
+  int g = gesture_classify(recording, recorded);
+  results[result_count++] = g;
   send_results();
   if (result_count == RESULT_SLOTS)
     result_count = 0;
+#if UNLOCK_ON_ANY_GESTURE
+  // -1 is unsure and never opens (ADR 0002)
+  if (g >= 0 && relay_open(HAL_GetTick()))
+    printf("UNLOCK\r\n");
+#endif
 }
 /* USER CODE END 0 */
 
@@ -165,6 +176,10 @@ int main(void)
     case BUTTON_NONE:
       break;
     }
+
+    int unlocked = relay_update(HAL_GetTick());
+    HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, unlocked ? RELAY_ON : RELAY_OFF);
+    HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, unlocked ? GPIO_PIN_SET : GPIO_PIN_RESET);  // shows it without the relay
 
     // Signed difference keeps working when the tick counter wraps around
     if (button_held() && (int32_t)(HAL_GetTick() - next_sample) >= 0)
@@ -322,7 +337,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, LD2_Pin|RELAY_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : B1_Pin */
   GPIO_InitStruct.Pin = B1_Pin;
@@ -330,12 +345,12 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : LD2_Pin */
-  GPIO_InitStruct.Pin = LD2_Pin;
+  /*Configure GPIO pins : LD2_Pin RELAY_Pin */
+  GPIO_InitStruct.Pin = LD2_Pin|RELAY_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(LD2_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /*Configure GPIO pin : BUTTON_Pin */
   GPIO_InitStruct.Pin = BUTTON_Pin;
