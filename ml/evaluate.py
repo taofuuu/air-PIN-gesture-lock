@@ -236,7 +236,8 @@ def tune(scored):
     """The lock's limits that meet every false-accept target and then leave the fewest false rejects.
 
     Each combination of the junk check's and enrolment's limits gets the loosest match threshold that
-    keeps each kind of impostor within TARGET. Enrolment redoes the tries the lock asks for again, which
+    keeps each kind of impostor within TARGET, then tightened to the farthest genuine read it still
+    opens, so it leaves the same false rejects and lets in no impostor that doesn't buy one. Enrolment redoes the tries the lock asks for again, which
     uses up recordings, so false rejects count as a share of the reads left. A long gesture refused at
     enrolment opens nothing, so its reads count against it. A read opening for the wrong user counts
     as opened; the report counts those on their own.
@@ -252,6 +253,8 @@ def tune(scored):
             s.nearest(min_travel, share, consistency_limit, common_shape_limit) for s in scored)))
         kind = np.concatenate([s.kind for s in scored])
         threshold = min(loosest(near[kind == k]) for k in KINDS)
+        # as tight as still opens the same genuine reads: looser only lets impostors in (ADR 0006)
+        threshold = near[genuine][near[genuine] <= threshold].max(initial=-np.inf)
         rank = ((near[genuine] > threshold).sum() / max(genuine.sum(), 1),
                 sum((near[kind == k] <= threshold).sum() for k in KINDS))
         if best is None or rank < best[0]:
@@ -348,8 +351,10 @@ def verdict(network, dtw):
     print("\nship targets")
     for target, met in targets:
         print(f"  {'pass' if met else 'FAIL'}  {target}")
-    if not beats_dtw:
-        print("\nDTW does at least as well as the network: reopen ADR 0004 instead of shipping the network.")
+    if opened(dtw) < opened(network):
+        print("\nDTW beats the network: reopen ADR 0004 instead of shipping the network.")
+    elif not beats_dtw:
+        print("\nThe network and DTW let in as many impostors: this test can't tell them apart.")
 
 
 def evaluate(recordings):
