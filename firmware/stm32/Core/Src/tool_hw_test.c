@@ -1,22 +1,17 @@
 /* HwTest build configuration: the lock without the model. One button click opens the relay for
- * UNLOCK_MS where the lock would classify gestures and check the PIN. Prints the gyro, the button
- * and the lock state 10 times a second.
- * The relay pin is set up here, not in the .ioc, until the lock drives the relay too. */
+ * RELAY_OPEN_MS where the lock would classify gestures and check the PIN. Prints the gyro, the
+ * button and the lock state 10 times a second. The RELAY pin is set up in the .ioc and the pulse
+ * timed by relay.c, the same as in the lock. */
 #include "tool.h"
 
 #ifdef TOOL_HW_TEST
 #include <stdio.h>
 #include "imu.h"
 #include "main.h"
+#include "relay.h"
 
 #define PRINT_PERIOD_MS 100   // 10 lines a second, slow enough to read in a terminal
 #define DEBOUNCE_MS     20    // the button must hold steady this long to count
-#define UNLOCK_MS       3000  // most 5V solenoid locks only take short pulses
-
-#define RELAY_GPIO_Port GPIOA
-#define RELAY_Pin       GPIO_PIN_8      // D7, free of the USARTs the ESP32 could take
-#define RELAY_ON        GPIO_PIN_SET    // KY-019 triggers on high: swap the two if yours is inverted
-#define RELAY_OFF       GPIO_PIN_RESET
 
 static int btn_down(void)
 {
@@ -26,17 +21,9 @@ static int btn_down(void)
 
 void tool_run(void)
 {
-  GPIO_InitTypeDef gpio = {0};
-  uint32_t next_print, now, btn_changed = 0, relock_at = 0;
+  uint32_t next_print, now, btn_changed = 0;
   imu_sample_t s;
-  int raw, last_raw, pressed, unlocked = 0;
-
-  HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, RELAY_OFF);  // before the pin becomes an output
-  gpio.Pin = RELAY_Pin;
-  gpio.Mode = GPIO_MODE_OUTPUT_PP;
-  gpio.Pull = GPIO_NOPULL;
-  gpio.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(RELAY_GPIO_Port, &gpio);
+  int raw, last_raw, pressed, unlocked;
 
   next_print = HAL_GetTick();
   pressed = last_raw = btn_down();  // so a button reading pressed at reset can't open the lock
@@ -55,22 +42,15 @@ void tool_run(void)
     {
       pressed = raw;
       // The lock decides here: gesture_classify(), then pin_add() == PIN_OK.
-      // Ignoring clicks while open keeps the solenoid's on time to one UNLOCK_MS.
-      if (pressed && !unlocked)
-      {
-        unlocked = 1;
-        relock_at = now + UNLOCK_MS;
-        HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, RELAY_ON);
-      }
+      // relay_open() ignores clicks while open or cooling down, so the solenoid gets one pulse.
+      if (pressed)
+        relay_open(now);
     }
 
-    // Signed differences keep working when the tick counter wraps around
-    if (unlocked && (int32_t)(now - relock_at) >= 0)
-    {
-      unlocked = 0;
-      HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, RELAY_OFF);
-    }
+    unlocked = relay_update(now);
+    HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, unlocked ? RELAY_ON : RELAY_OFF);
 
+    // Signed difference keeps working when the tick counter wraps around
     if ((int32_t)(now - next_print) >= 0)
     {
       next_print += PRINT_PERIOD_MS;

@@ -65,6 +65,8 @@ void Error_Handler(void);
 #define USART_RX_GPIO_Port GPIOA
 #define LD2_Pin GPIO_PIN_5
 #define LD2_GPIO_Port GPIOA
+#define RELAY_Pin GPIO_PIN_8
+#define RELAY_GPIO_Port GPIOA
 #define TMS_Pin GPIO_PIN_13
 #define TMS_GPIO_Port GPIOA
 #define TCK_Pin GPIO_PIN_14
@@ -75,6 +77,10 @@ void Error_Handler(void);
 #define BUTTON_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
+// KY-019 triggers on high. If yours is inverted, swap these and set the RELAY pin's output level
+// in the .ioc to High, so the lock stays shut from reset until the first relay_update().
+#define RELAY_ON  GPIO_PIN_SET
+#define RELAY_OFF GPIO_PIN_RESET
 
 /* USER CODE END Private defines */
 
