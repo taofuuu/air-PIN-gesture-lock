@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from dataset import Recording
-from evaluate import OTHERS, join, rounds
-from lock import tip_path
+from evaluate import OTHERS, enrol_with_redos, join, rounds
+from lock import COMMON_SHAPE, JUNK_TRY, MISMATCHED_TRY, Refusal, tip_path
 from test_lock import UP, drawn, then
 
 PEOPLE = ("toa", "chin", "pp")
@@ -52,6 +52,19 @@ class Split(unittest.TestCase):
                 self.assertTrue({i.path for i in parts} <= train, r.person)
                 self.assertTrue({i.gesture for i in parts} <= set(SHORT))
             self.assertEqual(sorted(r.users), [f"{r.person}_long{i}" for i in range(6)])
+
+    def test_a_try_the_lock_asks_for_again_is_redone_with_the_next_recording(self):
+        def lock(tries):  # refuses try 3 while it is recording 2 or 5
+            return Refusal(MISMATCHED_TRY, 3) if tries[2] in (2, 5) else None
+        self.assertEqual(enrol_with_redos(lock, 15), (None, (0, 1, 6, 3, 4)))
+        self.assertEqual(enrol_with_redos(lambda tries: Refusal(JUNK_TRY, 1) if 0 in tries else None, 15),
+                         (None, (5, 1, 2, 3, 4)))
+
+    def test_enrolment_gives_up_when_the_same_try_fails_three_times_running_or_recordings_run_out(self):
+        always = Refusal(MISMATCHED_TRY, 2)
+        self.assertEqual(enrol_with_redos(lambda tries: always, 15), (always, (0, 6, 2, 3, 4)))
+        self.assertEqual(enrol_with_redos(lambda tries: always, 6), (always, (0, 5, 2, 3, 4)))
+        self.assertEqual(enrol_with_redos(lambda tries: Refusal(COMMON_SHAPE), 15), (Refusal(COMMON_SHAPE), (0, 1, 2, 3, 4)))
 
     def test_joined_parts_are_one_tip_path_as_if_drawn_in_one_go(self):
         right = np.array([[0, 0], [40, 0]])
