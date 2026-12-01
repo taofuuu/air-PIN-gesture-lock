@@ -1,15 +1,19 @@
-"""The evaluation's split, on made-up recordings.
+"""The evaluation's split and what it saves, on made-up recordings.
 
 Run with:  python -m unittest discover ml
 """
+import io
+import re
 import unittest
+from collections import Counter
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import numpy as np
 
 from dataset import Recording
-from evaluate import OTHERS, enrol_with_redos, join, rounds
-from lock import COMMON_SHAPE, JUNK_TRY, MISMATCHED_TRY, Refusal, tip_path
+from evaluate import COMMON, JUNK, OTHERS, enrol_with_redos, everyone, header, join, rounds, verdict
+from lock import COMMON_SHAPE, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, Refusal, tip_path
 from test_lock import UP, drawn, then
 
 PEOPLE = ("toa", "chin", "pp")
@@ -53,6 +57,16 @@ class Split(unittest.TestCase):
                 self.assertTrue({i.gesture for i in parts} <= set(SHORT))
             self.assertEqual(sorted(r.users), [f"{r.person}_long{i}" for i in range(6)])
 
+    def test_the_final_network_trains_on_every_gesture_but_none_from_underscore_folders(self):
+        final = everyone(recordings())
+        self.assertEqual(len(final.train), 3 * (4 * 4 + 6 * 8))  # every short and long gesture recording
+        self.assertFalse([r.gesture for r in final.train if r.gesture.startswith("_")])
+        self.assertEqual(list(final.shapes), sorted(SHORT))
+        self.assertEqual(len(final.shapes["up"]), 3 * 4)
+        self.assertTrue(final.joined)
+        for parts in final.joined:
+            self.assertTrue({p.gesture for p in parts} <= set(SHORT))
+
     def test_a_try_the_lock_asks_for_again_is_redone_with_the_next_recording(self):
         def lock(tries):  # refuses try 3 while it is recording 2 or 5
             return Refusal(MISMATCHED_TRY, 3) if tries[2] in (2, 5) else None
@@ -70,6 +84,34 @@ class Split(unittest.TestCase):
         right = np.array([[0, 0], [40, 0]])
         parts = [Recording(g, "toa", s[:0], s, Path("x.csv")) for g, s in (("up", drawn(UP, 1)), ("right", drawn(right, 1.5)))]
         np.testing.assert_allclose(join(parts), tip_path(drawn(then(UP, right), 2)), atol=0.01)
+
+
+class Saved(unittest.TestCase):
+    def test_the_header_holds_every_limit_and_common_shape_as_c_reads_them(self):
+        text = header(dict(threshold=0.25, consistency_limit=np.inf, common_shape_limit=-np.inf, min_travel=15.0,
+                           max_twist_share=0.5), {"circle_cw": np.array([1.0, 0.0]), "up": np.array([0.6, 0.8])})
+
+        def value(c):  # a C float literal or INFINITY
+            return float(c.rstrip("f").replace("INFINITY", "inf"))
+
+        defines = dict(re.findall(r"#define SECRET_GESTURE_MODEL_(\w+) (\S+)", text))
+        expected = {"THRESHOLD": 0.25, "CONSISTENCY_LIMIT": np.inf, "COMMON_SHAPE_LIMIT": -np.inf, "MIN_TRAVEL": 15,
+                    "MAX_TWIST_SHARE": 0.5, "GRAVITY_SAMPLES": GRAVITY_SAMPLES, "POINTS": POINTS, "PATH_SIZE": 1,
+                    "COMMON_SHAPES": 2, "DESCRIPTION_LENGTH": 2}
+        self.assertEqual({k: value(defines[k]) for k in expected}, expected)
+        rows = re.findall(r"\{([^{}]*)\}", text)
+        self.assertEqual([[value(v) for v in row.split(",")] for row in rows], [[1, 0], [0.6, 0.8]])
+        self.assertIn("circle_cw, up", text)  # which row is which shape
+
+
+class Verdict(unittest.TestCase):
+    def test_a_kind_of_impostor_with_no_recordings_is_not_called_a_pass(self):
+        count = Counter({"genuine": 10, COMMON: 100, JUNK: 50})  # nobody else recorded long gestures yet
+        with redirect_stdout(io.StringIO()) as out:
+            verdict(count, count)
+        status = {kind: line.split()[0] for line in out.getvalue().splitlines() for kind in (OTHERS, COMMON)
+                  if line.endswith(f"of {kind} open it")}
+        self.assertEqual(status, {OTHERS: "n/a", COMMON: "pass"})
 
 
 if __name__ == "__main__":

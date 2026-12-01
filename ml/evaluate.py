@@ -1,7 +1,9 @@
 """The honest test of the secret-gesture lock: rounds that each hold out one whole person.
 
     python ml/evaluate.py      trains the network in every round on ml/data/, tunes its limits and
-                               DTW's, and prints the report ending in pass or fail on each ship target
+                               DTW's, and prints the report ending in pass or fail on each ship target;
+                               then trains the final network on every recording and writes it to
+                               ml/model/secret_gesture_model.onnx, its limits and common shapes to .h
 
 Long gestures are in folders named after their inventor (toa_circle_zigzag), copies of one in
 _copies/<its folder>; every other folder not starting with "_" is a short gesture type. Each round
@@ -10,20 +12,21 @@ separate users, redoing any try the lock asks for again as a user would, and rea
 tries, other people's held-out long gestures, and the held-out person's short gestures and junk. The
 network's limits are tuned on all rounds together, then DTW's, with DTW's match threshold moved so
 it rejects users' own performances as often as the network does. The report runs every round through
-the lock model with each backend and its limits, side by side. Needs PyTorch, imported late so the
-tests run without it.
+the lock model with each backend and its limits, side by side. Needs PyTorch, and onnx for saving,
+imported late so the tests run without them.
 """
 import itertools
 import random
 from collections import Counter
+from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
 
 from collect import RATE_HZ
 from dataset import load
-from lock import (COMMON_SHAPE, JUNK_TRY, MISMATCHED_TRY, TRIES, UNSURE, Dtw, Lock, Refusal, resample, tip_path,
-                  travel_and_twist)
+from lock import (COMMON_SHAPE, DEG_PER_COUNT, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, UNSURE, Dtw, Lock, Refusal,
+                  resample, tip_path, travel_and_twist)
 
 JOINED_CLASSES = 1000  # tries at a distinct sequence of short gestures; repeats are dropped
 JOINED_EACH = 5        # joined gestures per sequence
@@ -40,6 +43,8 @@ REJECTS = 0.1  # ship target: at most 10% of a user's own performances fail to o
 MIN_TRAVELS = (15, 10, 20, 5, 25, 30, 35, 40, 45)  # degrees
 TWIST_SHARES = (0.5, 0.4, 0.6, 0.3, 0.7, 0.8, 0.9)
 REFUSED_SHARES = (0.1, 0.2)
+MODEL = Path(__file__).parent / "model" / "secret_gesture_model.onnx"  # the final network, for ST Edge AI
+HEADER = MODEL.with_suffix(".h")  # its limits, tip-path constants and common shapes, for the C side
 
 
 class Round(NamedTuple):
@@ -75,31 +80,44 @@ def rounds(recordings, seed=0):
     for person in people:
         train = [r for r in recordings if r.person != person and not r.gesture.startswith("_")
                  and r.gesture not in impostor_only]
-        shapes = {}
-        for r in train:
-            if is_short(r):
-                shapes.setdefault(r.gesture, []).append(r)
-        shapes = dict(sorted(shapes.items()))
-        rng, types = random.Random(seed), list(shapes)
-        sequences = set()
-        for _ in range(JOINED_CLASSES if len(types) > 1 else 0):
-            sequence = [rng.choice(types)]
-            for _ in range(rng.randint(1, 3)):  # never the same type twice running: that is one longer stroke
-                sequence.append(rng.choice([t for t in types if t != sequence[-1]]))
-            sequences.add(tuple(sequence))
-        joined = [tuple(rng.choice(shapes[t]) for t in s) for s in sorted(sequences) for _ in range(JOINED_EACH)]
         users = {}
         for r in recordings:
             if r.person == person and is_long(r):
                 users.setdefault(r.gesture, []).append(r)
         split.append(Round(
-            person, train, shapes, joined, users,
+            person, train, *shapes_and_joined(train, seed), users,
             {OTHERS: [r for r in recordings if r.person != person and r.gesture in impostor_only],
              COMMON: [r for r in recordings if r.person == person and is_short(r)],
              JUNK: [r for r in recordings if r.person == person and r.gesture == "_junk"]},
             [r for r in recordings if r.gesture.startswith("_copies/") and r.gesture.split("/", 1)[1] in users],
             [r for r in recordings if r.person == person and r.gesture.startswith("_twisted/")]))
     return split
+
+
+def shapes_and_joined(train, seed):
+    """A training part's Round.shapes and Round.joined."""
+    shapes = {}
+    for r in train:
+        if is_short(r):
+            shapes.setdefault(r.gesture, []).append(r)
+    shapes = dict(sorted(shapes.items()))
+    rng, types = random.Random(seed), list(shapes)
+    sequences = set()
+    for _ in range(JOINED_CLASSES if len(types) > 1 else 0):
+        sequence = [rng.choice(types)]
+        for _ in range(rng.randint(1, 3)):  # never the same type twice running: that is one longer stroke
+            sequence.append(rng.choice([t for t in types if t != sequence[-1]]))
+        sequences.add(tuple(sequence))
+    return shapes, [tuple(rng.choice(shapes[t]) for t in s) for s in sorted(sequences) for _ in range(JOINED_EACH)]
+
+
+def everyone(recordings, seed=0):
+    """A Round holding out nobody, for the final network: every recording outside underscore folders trains it.
+
+    Enrolment recordings are never in ml/data/ (ADR 0005), so none reach it.
+    """
+    train = [r for r in recordings if not r.gesture.startswith("_")]
+    return Round("nobody", train, *shapes_and_joined(train, seed), {}, {}, [], [])
 
 
 def join(parts):
@@ -343,22 +361,67 @@ def verdict(network, dtw):
 
     beats_dtw = opened(network) < opened(dtw)
     targets = [(f"at most {REJECTS:.0%} of users' own performances fail to open the lock", rejected(network) <= REJECTS),
-               *((f"at most {TARGET:.0%} of {kind} open it", network[kind + " opened"] <= TARGET * network[kind])
-                 for kind in KINDS),
+               # None: no recordings of that kind, so nothing was tested
+               *((f"at most {TARGET:.0%} of {kind} open it",
+                  network[kind + " opened"] <= TARGET * network[kind] if network[kind] else None) for kind in KINDS),
                (f"fewer false accepts than DTW ({opened(network)} against {opened(dtw)}), with DTW rejecting users' "
                 f"own performances as often ({rejected(dtw):.1%} against the network's {rejected(network):.1%})",
                 beats_dtw)]
     print("\nship targets")
     for target, met in targets:
-        print(f"  {'pass' if met else 'FAIL'}  {target}")
+        print(f"  {'n/a ' if met is None else 'pass' if met else 'FAIL'}  {target}")
     if opened(dtw) < opened(network):
         print("\nDTW beats the network: reopen ADR 0004 instead of shipping the network.")
     elif not beats_dtw:
         print("\nThe network and DTW let in as many impostors: this test can't tell them apart.")
 
 
+def c_float(v):
+    return "INFINITY" if v == np.inf else "-INFINITY" if v == -np.inf else f"{v:.8e}f"
+
+
+def header(limits, descriptions):
+    """The C header saved with the final network: limits as tune() gives them, descriptions each common
+    shape's name -> its description as the lock combines it."""
+    define = "#define SECRET_GESTURE_MODEL_"
+    return "\n".join([
+        "/* Generated by ml/evaluate.py. Do not edit: re-run it instead. */",
+        "#ifndef SECRET_GESTURE_MODEL_H", "#define SECRET_GESTURE_MODEL_H", "",
+        "#include <math.h>  // INFINITY: that check is off", "",
+        "// The network's input, (1, 2, POINTS) right then up, is the tip path as lock.tip_path draws it",
+        f"{define}GRAVITY_SAMPLES {GRAVITY_SAMPLES}  // gravity correction averages the press's first samples",
+        f"{define}POINTS {POINTS}",
+        f"{define}PATH_SIZE 1.0f  // the path's larger extent once scaled",
+        "",
+        "// The lock scales each description to unit length; two are 1 - their cosine apart",
+        f"{define}DESCRIPTION_LENGTH {len(next(iter(descriptions.values())))}",
+        f"{define}THRESHOLD {c_float(limits['threshold'])}  // the largest distance that still opens",
+        f"{define}CONSISTENCY_LIMIT {c_float(limits['consistency_limit'])}  // largest distance of a try from the other four",
+        f"{define}COMMON_SHAPE_LIMIT {c_float(limits['common_shape_limit'])}  // a secret gesture this near a common shape is refused",
+        f"{define}DEG_PER_COUNT {c_float(DEG_PER_COUNT)}  // degrees turned in one sample, per gyro count",
+        f"{define}MIN_TRAVEL {c_float(limits['min_travel'])}  // degrees: junk if the tip travelled less",
+        f"{define}MAX_TWIST_SHARE {c_float(limits['max_twist_share'])}  // junk if more of all rotation was twist",
+        "",
+        f"// Common shapes in order: {', '.join(descriptions)}",
+        f"{define}COMMON_SHAPES {len(descriptions)}",
+        "static const float secret_gesture_model_common_shapes"
+        "[SECRET_GESTURE_MODEL_COMMON_SHAPES][SECRET_GESTURE_MODEL_DESCRIPTION_LENGTH] = {",
+        *("    {" + ", ".join(map(c_float, d)) + "}," for d in descriptions.values()),
+        "};", "", "#endif /* SECRET_GESTURE_MODEL_H */", ""])
+
+
+def save(model, limits, descriptions):
+    """The network as ONNX, which ST Edge AI converts, and its header."""
+    import torch
+    MODEL.parent.mkdir(exist_ok=True)
+    torch.onnx.export(model, torch.zeros(1, 2, POINTS), MODEL, input_names=["tip_path"], output_names=["description"],
+                      opset_version=13)
+    HEADER.write_text(header(limits, descriptions))
+
+
 def evaluate(recordings):
-    """Train the network in every round, tune its limits and DTW's on all rounds, then print the report."""
+    """Train the network in every round, tune its limits and DTW's on all rounds, print the report, and
+    return the network's limits."""
     split = [r for r in rounds(recordings) if r.users]  # a person with no long gestures has nothing to enrol
     if not split:
         raise SystemExit("No long gestures to enrol: record them first (#13).")
@@ -377,16 +440,30 @@ def evaluate(recordings):
         count["DTW"] = run(r, Dtw(), limits["DTW"])
     for name, chosen in limits.items():
         print(f"\n{name} limits:", ", ".join(f"{k} {v:.4g}" for k, v in chosen.items()))
-    total, everyone = {name: Counter() for name in limits}, []
+    total, lengths = {name: Counter() for name in limits}, []
     for r, count in zip(split, counts):
         seconds = [len(x.samples) / RATE_HZ for recordings in r.users.values() for x in recordings]
         show(f"{r.person} held out", count, seconds)
         for name in total:
             total[name] += count[name]
-        everyone += seconds
-    show("total", total, everyone)
+        lengths += seconds
+    show("total", total, lengths)
     verdict(total["network"], total["DTW"])
+    return limits["network"]
+
+
+def main():
+    recordings = load()[1]
+    limits = evaluate(recordings)
+    print("\ntraining the final network on every recording", flush=True)
+    final = everyone(recordings)
+    # shortcut: the limits were tuned on the rounds' networks, not this one; if teammates' rounds show
+    # them shifting from round to round, tune them on this network's distances too
+    backend = trained(final)
+    lock = Lock(backend, common_shapes=common_shapes(final), **limits)  # describes the common shapes as the lock will
+    save(backend.model, limits, dict(zip(final.shapes, lock.common_shapes)))
+    print(f"wrote {MODEL} and {HEADER}")
 
 
 if __name__ == "__main__":
-    evaluate(load()[1])
+    main()
