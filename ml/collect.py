@@ -5,7 +5,8 @@ prints one line per sample at 100 Hz:
 
     ax,ay,az,gx,gy,gz,btn     raw MPU-6050 counts; btn is 1 while the button is held
 
-That line format is private to tool_collect.c and this script. Gestures are asked in shuffled order.
+That line format is private to tool_collect.c and this script. Gestures are asked in shuffled order,
+each take at an assigned pace (quick, natural, slow) so every gesture gets an even share of each.
 Each kept recording is saved at once as ml/data/<gesture>/<person>_<YYYYMMDD-HHMMSS-mmm>.csv:
 up to 5 lead-in rows (btn 0) from just before the press, then the gesture rows (btn 1).
 Ctrl+C stops without losing anything already saved.
@@ -20,6 +21,7 @@ import argparse
 import collections
 import csv
 import datetime
+import itertools
 import random
 import re
 import sys
@@ -31,6 +33,19 @@ MIN_SAMPLES, MAX_RECORDING_SAMPLES = 30, 6 * RATE_HZ  # 0.3-6.0 s, room for a se
 STUCK_SAMPLES = 10 * RATE_HZ
 HEADER = ["ax", "ay", "az", "gx", "gy", "gz", "btn"]
 DATA = Path(__file__).parent / "data"
+PACES = ("quick", "natural", "slow")
+
+
+def asked(gestures, reps):
+    """The takes to ask for, shuffled, as (gesture, pace) pairs.
+
+    Each gesture takes the paces in turn, so they share its takes evenly, also when it is listed twice.
+    Folders starting with "_" get no pace: a copy follows the original's pace, and junk has none.
+    """
+    paces = {g: itertools.cycle(PACES) for g in gestures}
+    takes = [(g, "" if g.startswith("_") else next(paces[g])) for g in gestures for _ in range(reps)]
+    random.shuffle(takes)
+    return takes
 
 
 def parse(line):
@@ -111,17 +126,17 @@ def main():
 
     import serial  # imported here so the tests run without pyserial
 
-    queue = [g for g in args.gestures for _ in range(args.reps)]
-    random.shuffle(queue)
+    queue = asked(args.gestures, args.reps)
     total = len(queue)
     with serial.Serial(args.port or find_port(), 115200, timeout=2) as ser:
         ser.reset_input_buffer()
         takes = recordings(serial_lines(ser))
         while queue:
-            gesture = queue[-1]  # stays at the end until kept, so a rejected one is asked again
-            print(f"\n[{total - len(queue) + 1}/{total}]  next: {gesture.upper()}")
+            gesture, pace = queue[-1]  # stays at the end until kept, so a rejected one is asked again
+            print(f"\n[{total - len(queue) + 1}/{total}]  next: {gesture.upper()}" + (f", {pace.upper()}" if pace else ""))
             print("  press and hold the button, do the gesture, release")
-            print("  vary its speed and size on purpose: slow, quick, small, big")
+            print("  vary its size on purpose: small, big" if pace else
+                  "  vary its speed and size on purpose: slow, quick, small, big")
             rows = next(takes)
             n = sum(row[6] for row in rows)
             if not MIN_SAMPLES <= n <= MAX_RECORDING_SAMPLES:

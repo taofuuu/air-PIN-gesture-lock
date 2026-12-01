@@ -1,11 +1,12 @@
 """Run with:  python -m unittest discover ml"""
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-from collect import recordings, save
+from collect import asked, recordings, save
 from dataset import Recording, load, read
 from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess, skip_long
 
@@ -27,6 +28,14 @@ class SplitStream(unittest.TestCase):
     def test_button_stuck_down_stops_with_a_hint(self):
         with self.assertRaises(SystemExit):
             list(recordings(line(1) for _ in range(2000)))
+
+
+class AskTakes(unittest.TestCase):
+    def test_paces_share_a_gesture_evenly(self):
+        # up is listed twice, as a top-up run does; _copies follow the original's pace
+        takes = asked(["up", "_copies/toa_x", "up"], 3)
+        self.assertEqual(Counter(takes), {("up", "quick"): 2, ("up", "natural"): 2, ("up", "slow"): 2,
+                                          ("_copies/toa_x", ""): 3})
 
 
 class LoadData(unittest.TestCase):
