@@ -1,24 +1,97 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+from typing import Any, Callable
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.database import init_db
-from app.routers import auth, health, ws
+from app.database import SessionLocal, init_db
+from app.models import UnlockLog
+from app.routers import admin, auth, health, lock, users, ws
+from app.services.lock_state import LockStateTracker
 from app.services.mqtt_bridge import MqttBridgeService
 from app.services.ws_hub import WebSocketHub
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings_override: Settings | None = None) -> FastAPI:
+def create_app(
+    settings_override: Settings | None = None,
+    session_factory: Callable[[], Session] | None = None,
+) -> FastAPI:
     settings = settings_override or get_settings()
+    db_session_factory = session_factory or SessionLocal
     ws_hub = WebSocketHub()
-    mqtt_bridge = MqttBridgeService(settings=settings, ws_hub=ws_hub)
+    lock_state = LockStateTracker(unlock_duration_seconds=settings.door_unlock_duration_seconds)
+    loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
+
+    def _schedule_broadcast(message: dict[str, Any]) -> None:
+        loop = loop_holder["loop"]
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(ws_hub.broadcast(message), loop)
+
+    def _on_auto_relock(state: dict[str, Any]) -> None:
+        _schedule_broadcast(
+            {
+                "type": "device_status",
+                "device_online": state["device_online"],
+                "door_state": state["door_state"],
+                "last_updated": state["last_updated"].isoformat(),
+            }
+        )
+
+    lock_state.set_on_state_change(_on_auto_relock)
+
+    def _handle_hardware_event(event: dict[str, Any]) -> None:
+        event_kind = event.get("type")
+        if event_kind == "device_status":
+            state = lock_state.set_device_online(bool(event.get("device_online")))
+            event["door_state"] = state["door_state"]
+            event["last_updated"] = state["last_updated"].isoformat()
+            return
+
+        if event_kind == "unlock_event":
+            db = db_session_factory()
+            try:
+                log_entry = UnlockLog(
+                    user_id=None,
+                    event_type=event["event_type"],
+                    source=event["source"],
+                    success=bool(event["success"]),
+                )
+                db.add(log_entry)
+                db.commit()
+                db.refresh(log_entry)
+                event["id"] = log_entry.id
+                event["user_id"] = None
+                event["username"] = None
+                event["created_at"] = log_entry.created_at.isoformat()
+            except SQLAlchemyError as exc:
+                db.rollback()
+                logger.warning("Failed to persist hardware unlock event: %s", exc)
+            finally:
+                db.close()
+
+            if event.get("event_type") == "UNLOCK_OK":
+                state = lock_state.mark_unlocked()
+                _schedule_broadcast(
+                    {
+                        "type": "device_status",
+                        "device_online": state["device_online"],
+                        "door_state": state["door_state"],
+                        "last_updated": state["last_updated"].isoformat(),
+                    }
+                )
+
+    mqtt_bridge = MqttBridgeService(
+        settings=settings,
+        ws_hub=ws_hub,
+        on_parsed_event=_handle_hardware_event,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -27,19 +100,24 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 init_db()
             except SQLAlchemyError as exc:
                 logger.warning("Skipping startup table creation (database unreachable): %s", exc)
-        mqtt_bridge.start(asyncio.get_running_loop())
+        running_loop = asyncio.get_running_loop()
+        loop_holder["loop"] = running_loop
+        mqtt_bridge.start(running_loop)
         try:
             yield
         finally:
+            lock_state.stop()
             mqtt_bridge.stop()
+            loop_holder["loop"] = None
 
     app = FastAPI(
         title="Air PIN Gesture Lock API",
-        version="0.2.0",
+        version="0.3.0",
         lifespan=lifespan,
     )
     app.state.ws_hub = ws_hub
     app.state.mqtt_bridge = mqtt_bridge
+    app.state.lock_state = lock_state
 
     app.add_middleware(
         CORSMiddleware,
@@ -51,6 +129,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(users.router)
+    app.include_router(admin.router)
+    app.include_router(lock.router)
     app.include_router(ws.router)
     return app
 

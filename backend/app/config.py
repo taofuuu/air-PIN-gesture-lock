@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     session_expire_hours: int = 24
+    door_unlock_duration_seconds: float = 5.0
     auto_create_tables: bool = True
 
     @property
