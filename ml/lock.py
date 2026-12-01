@@ -32,12 +32,18 @@ def is_junk(samples, min_travel, max_twist_share):
     was twist. A loop that ends where it started is not junk. Plain arithmetic only, so the firmware
     can repeat it exactly.
     """
+    travel, twist = travel_and_twist(samples)
+    return travel < min_travel or twist > max_twist_share * (twist + travel)
+
+
+def travel_and_twist(samples):
+    """How far the tip travelled and how far the wand twisted during a recording, both in degrees."""
     gyro = samples[:, 3:].astype(float)
     twist = np.abs(gyro[:, 0]).sum() * DEG_PER_COUNT
     # shortcut: gyro drift adds to travel (3.6 deg/s is 22 deg over a 6 s still press); remove the
-    # gyro's offset if the junk recordings in #16 show long still presses passing
+    # gyro's offset if evaluate.py shows long still presses passing
     travel = np.linalg.norm(gyro[:, 1:], axis=1).sum() * DEG_PER_COUNT
-    return travel < min_travel or twist > max_twist_share * (twist + travel)
+    return travel, twist
 
 
 def tip_path(samples):
@@ -52,7 +58,11 @@ def tip_path(samples):
     gy, gz = samples[:, 4], samples[:, 5]
     gy, gz = c * gy - s * gz, s * gy + c * gz
     # Turning about -z moves the tip right and about -y up; twist (about x) is dropped
-    tip = np.vstack([[0, 0], np.cumsum(np.c_[-gz, -gy], 0)])
+    return resample(np.vstack([[0, 0], np.cumsum(np.c_[-gz, -gy], 0)]))
+
+
+def resample(tip):
+    """A path of (right, up) points as POINTS points evenly spaced along it, its larger extent scaled to 1."""
     along = np.r_[0, np.cumsum(np.linalg.norm(np.diff(tip, axis=0), axis=1))]
     at = np.linspace(0, along[-1], POINTS)
     tip = np.c_[np.interp(at, along, tip[:, 0]), np.interp(at, along, tip[:, 1])]
@@ -97,7 +107,7 @@ class Lock:
     with prepare(samples), combine(prepared) and distance(a, b): Dtw, or network.Network.
     Every check but the match threshold is off until given its limit, so whoever builds a lock
     states each limit it relies on. The limits are in the backend's distance and tuned on held-out
-    recordings (#16).
+    recordings by evaluate.py.
     """
 
     def __init__(self, backend, threshold, consistency_limit=np.inf, common_shapes=(), common_shape_limit=-np.inf,
