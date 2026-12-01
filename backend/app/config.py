@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://airpin:airpin@localhost:5432/airpin_db"
 
+    mqtt_enabled: bool = True
     mqtt_host: str = "localhost"
     mqtt_port: int = 1883
     mqtt_username: str = ""

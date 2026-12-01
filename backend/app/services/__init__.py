@@ -1,1 +1,17 @@
-"""Domain services (MQTT client, WebSocket hub, auth helpers)."""
+from app.services.mqtt_bridge import MqttBridgeService, parse_device_status, parse_wand_event
+from app.services.security import (
+    hash_gesture_password,
+    validate_gesture_sequence,
+    verify_gesture_password,
+)
+from app.services.ws_hub import WebSocketHub
+
+__all__ = [
+    "MqttBridgeService",
+    "WebSocketHub",
+    "hash_gesture_password",
+    "parse_device_status",
+    "parse_wand_event",
+    "validate_gesture_sequence",
+    "verify_gesture_password",
+]
