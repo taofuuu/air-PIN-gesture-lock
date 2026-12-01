@@ -17,6 +17,7 @@ Setup, once:   python -m venv .venv
                pip install -r ml/requirements.txt
 Examples:      python ml/collect.py --person toa --gestures up down left right --reps 40
                python ml/collect.py --person toa --gestures _junk --reps 20
+Afterwards:    python ml/check_recordings.py --person toa --gestures up down left right
 """
 import argparse
 import collections

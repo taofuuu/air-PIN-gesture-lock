@@ -6,8 +6,10 @@ from pathlib import Path
 
 import numpy as np
 
+from check_recordings import compare, dtw_many
 from collect import asked, recordings, save, wrong_way
 from dataset import Recording, load, read
+from lock import POINTS, dtw
 from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess, skip_long
 
 
@@ -44,6 +46,23 @@ class AskTakes(unittest.TestCase):
         self.assertFalse(wrong_way("circle_ccw", ccw))
         self.assertTrue(wrong_way("square_cw", ccw))
         self.assertFalse(wrong_way("figure8", ccw))
+
+
+class CheckRecordings(unittest.TestCase):
+    def test_flags_misfiled_and_unlike_recordings(self):
+        # Recordings as points on a line, so distance is the gap: the fifth "a" is far off,
+        # and the last "b" sits among the a's
+        at = np.array([0, 0.1, 0.2, 0.3, 1.0, 5, 5.1, 5.2, 0.15])
+        D = np.abs(at[:, None] - at[None])
+        np.fill_diagonal(D, np.nan)
+        looks_like, unlike = compare(D, list("aaaaabbbb"), list(range(9)))
+        self.assertEqual(looks_like, list("aaaaabbba"))
+        self.assertLess(unlike[0], 2.5)
+        self.assertGreater(unlike[4], 2.5)
+
+    def test_compares_many_paths_as_lock_does(self):
+        a, *others = np.random.default_rng(0).random((4, POINTS, 2))
+        np.testing.assert_allclose(dtw_many(a, np.array(others)), [dtw(a, b) for b in others])
 
 
 class LoadData(unittest.TestCase):
