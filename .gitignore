@@ -51,3 +51,12 @@ $RECYCLE.BIN/
 *.swp
 *~
 
+# ---- Web (Backend / Frontend) ----
+.env
+.env.local
+node_modules/
+frontend/dist/
+.pytest_cache/
+*.db
+
+
