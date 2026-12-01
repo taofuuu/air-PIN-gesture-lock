@@ -7,6 +7,7 @@ prints one line per sample at 100 Hz:
 
 That line format is private to tool_collect.c and this script. Gestures are asked in shuffled order,
 each take at an assigned pace (quick, natural, slow) so every gesture gets an even share of each.
+A take for a _cw or _ccw gesture that went round the other way gets a warning before it is kept.
 Each kept recording is saved at once as ml/data/<gesture>/<person>_<YYYYMMDD-HHMMSS-mmm>.csv:
 up to 5 lead-in rows (btn 0) from just before the press, then the gesture rows (btn 1).
 Ctrl+C stops without losing anything already saved.
@@ -46,6 +47,17 @@ def asked(gestures, reps):
     takes = [(g, "" if g.startswith("_") else next(paces[g])) for g in gestures for _ in range(reps)]
     random.shuffle(takes)
     return takes
+
+
+def wrong_way(gesture, rows):
+    """Whether a take of a _cw or _ccw gesture went round the other way, by the sign of the area its tip path encloses."""
+    if not gesture.endswith(("_cw", "_ccw")):
+        return False
+    import numpy as np
+    from lock import tip_path  # imported here: lock imports this module
+
+    x, y = tip_path(np.array([row[:6] for row in rows if row[6]])).T
+    return (np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]) > 0) != gesture.endswith("_ccw")
 
 
 def parse(line):
@@ -142,6 +154,8 @@ def main():
             if not MIN_SAMPLES <= n <= MAX_RECORDING_SAMPLES:
                 print(f"  {n / RATE_HZ:.2f} s is outside {MIN_SAMPLES / RATE_HZ}-{MAX_RECORDING_SAMPLES / RATE_HZ} s, try again")
                 continue
+            if wrong_way(gesture, rows):
+                print(f"  WARNING: that went the wrong way round for {gesture.upper()}, press d to discard it")
             if input(f"  {n / RATE_HZ:.2f} s   Enter = keep, d = discard: ").strip().lower() != "d":
                 print(f"  saved {save(rows, gesture, args.person)}")
                 queue.pop()

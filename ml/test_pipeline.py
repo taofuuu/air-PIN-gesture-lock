@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from collect import asked, recordings, save
+from collect import asked, recordings, save, wrong_way
 from dataset import Recording, load, read
 from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess, skip_long
 
@@ -36,6 +36,14 @@ class AskTakes(unittest.TestCase):
         takes = asked(["up", "_copies/toa_x", "up"], 3)
         self.assertEqual(Counter(takes), {("up", "quick"): 2, ("up", "natural"): 2, ("up", "slow"): 2,
                                           ("_copies/toa_x", ""): 3})
+
+    def test_warns_when_a_take_goes_round_the_other_way(self):
+        # The tip moves right by -gz and up by -gy, so this draws a counter-clockwise circle
+        ccw = [[0, 0, 8192, 0, 0, 0, 0]] * 5 + [[0, 0, 8192, 0, round(-3000 * np.cos(a)), round(3000 * np.sin(a)), 1]
+                                                for a in np.linspace(0, 2 * np.pi, 100)]
+        self.assertFalse(wrong_way("circle_ccw", ccw))
+        self.assertTrue(wrong_way("square_cw", ccw))
+        self.assertFalse(wrong_way("figure8", ccw))
 
 
 class LoadData(unittest.TestCase):
