@@ -1,3 +1,3 @@
-from app.routers import health
+from app.routers import auth, health, ws
 
-__all__ = ["health"]
+__all__ = ["auth", "health", "ws"]

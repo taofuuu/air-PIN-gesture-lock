@@ -1,0 +1,92 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import get_db
+from app.dependencies import get_current_session
+from app.models import User, UserSession
+from app.schemas.auth import (
+    LoginRequest,
+    LoginResponse,
+    LogoutResponse,
+    RegisterRequest,
+    SessionInfoResponse,
+    UserPublic,
+)
+from app.services.security import hash_gesture_password, verify_gesture_password
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+@router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPublic:
+    existing = db.scalar(select(User).where(User.username == payload.username))
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username is already taken",
+        )
+
+    user = User(
+        username=payload.username,
+        password_hash=hash_gesture_password(payload.gesture_sequence),
+        role=payload.role,
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username is already taken",
+        )
+    db.refresh(user)
+    return UserPublic.model_validate(user)
+
+
+@router.post("/login", response_model=LoginResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
+    user = db.scalar(select(User).where(User.username == payload.username))
+    if user is None or not verify_gesture_password(payload.gesture_sequence, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or gesture password",
+        )
+
+    settings = get_settings()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.session_expire_hours)
+    session = UserSession(user_id=user.id, expires_at=expires_at)
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    return LoginResponse(
+        token_id=session.token_id,
+        expires_at=session.expires_at,
+        user=UserPublic.model_validate(user),
+    )
+
+
+@router.post("/logout", response_model=LogoutResponse)
+def logout(
+    session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> LogoutResponse:
+    session.revoked_at = datetime.now(timezone.utc)
+    db.add(session)
+    db.commit()
+    return LogoutResponse(detail="Logged out successfully")
+
+
+@router.get("/session", response_model=SessionInfoResponse)
+def read_session(session: UserSession = Depends(get_current_session)) -> SessionInfoResponse:
+    return SessionInfoResponse(
+        token_id=session.token_id,
+        expires_at=session.expires_at,
+        user=UserPublic.model_validate(session.user),
+    )
