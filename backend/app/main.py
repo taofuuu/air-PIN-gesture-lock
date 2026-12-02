@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.database import SessionLocal, init_db
 from app.models import UnlockLog
-from app.routers import admin, auth, health, lock, users, ws
+from app.routers import admin, auth, gesture_capture, health, lock, users, ws
+from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
 from app.services.mqtt_bridge import MqttBridgeService
 from app.services.ws_hub import WebSocketHub
@@ -26,6 +27,7 @@ def create_app(
     settings = settings_override or get_settings()
     db_session_factory = session_factory or SessionLocal
     ws_hub = WebSocketHub()
+    capture_manager = GestureCaptureManager(ttl_seconds=settings.gesture_capture_ttl_seconds)
     lock_state = LockStateTracker(unlock_duration_seconds=settings.door_unlock_duration_seconds)
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
 
@@ -90,6 +92,7 @@ def create_app(
     mqtt_bridge = MqttBridgeService(
         settings=settings,
         ws_hub=ws_hub,
+        gesture_capture=capture_manager,
         on_parsed_event=_handle_hardware_event,
     )
 
@@ -106,6 +109,7 @@ def create_app(
         try:
             yield
         finally:
+            await capture_manager.stop_all()
             lock_state.stop()
             mqtt_bridge.stop()
             loop_holder["loop"] = None
@@ -116,6 +120,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.ws_hub = ws_hub
+    app.state.gesture_capture = capture_manager
     app.state.mqtt_bridge = mqtt_bridge
     app.state.lock_state = lock_state
     app.state.session_factory = db_session_factory
@@ -130,6 +135,7 @@ def create_app(
 
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(gesture_capture.router)
     app.include_router(users.router)
     app.include_router(admin.router)
     app.include_router(lock.router)

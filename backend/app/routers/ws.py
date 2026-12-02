@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from app.dependencies import validate_session_token
+from app.services.gesture_capture import GestureCaptureManager
 from app.services.ws_hub import WebSocketHub
 
 router = APIRouter(tags=["websocket"])
@@ -34,3 +35,24 @@ async def events_websocket(
         await ws_hub.disconnect(websocket)
     except Exception:
         await ws_hub.disconnect(websocket)
+
+
+@router.websocket("/ws/gestures")
+async def gestures_websocket(
+    websocket: WebSocket,
+    capture: str | None = Query(default=None),
+) -> None:
+    manager: GestureCaptureManager = websocket.app.state.gesture_capture
+    attached = await manager.attach_socket(capture, websocket)
+    if not attached:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Invalid, expired, or inactive capture token")
+        return
+
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        await manager.detach_socket(capture, websocket)
+    except Exception:
+        await manager.detach_socket(capture, websocket)

@@ -81,10 +81,12 @@ class MqttBridgeService:
         self,
         settings: Settings,
         ws_hub: WebSocketHub,
+        gesture_capture: Any = None,
         on_parsed_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._settings = settings
         self._ws_hub = ws_hub
+        self._gesture_capture = gesture_capture
         self._on_parsed_event = on_parsed_event
         self._loop: asyncio.AbstractEventLoop | None = None
         self._client: mqtt.Client | None = None
@@ -152,7 +154,14 @@ class MqttBridgeService:
                 logger.warning("Error in MQTT event callback: %s", exc)
 
         if self._loop is not None and self._loop.is_running():
-            asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
+            if event.get("type") == "gesture":
+                if self._gesture_capture is not None:
+                    asyncio.run_coroutine_threadsafe(
+                        self._gesture_capture.deliver_gesture(event),
+                        self._loop,
+                    )
+            else:
+                asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
 
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties) -> None:
