@@ -1,5 +1,5 @@
 ---
-Status: proposed
+Status: accepted
 ---
 
 # Enrolment recordings travel as the CSV the tools already read
