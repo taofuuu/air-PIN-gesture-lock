@@ -208,5 +208,18 @@ class WithNetwork(ReadSecretGestures, JunkAndRefusals, unittest.TestCase):
         return Network(build())
 
 
+@unittest.skipIf(importlib.util.find_spec("torch") is None, "needs PyTorch; the rest run without it")
+class SimulatedTakes(unittest.TestCase):
+    def test_a_simulated_take_is_a_tip_path_still_nearer_its_gesture_than_the_mirror_image(self):
+        from lock import dtw, tip_path
+        from network import simulate
+        paths = np.array([tip_path(drawn(g, 2)) for g in (SECRET, ZED)] * 20)
+        for real, take in zip(paths, simulate(paths, np.random.default_rng(0))):
+            self.assertEqual(take.shape, real.shape)
+            np.testing.assert_allclose(take[0], 0, atol=1e-9)
+            self.assertAlmostEqual(np.ptp(take, 0).max(), 1)
+            self.assertLess(dtw(take, real), dtw(real * [-1, 1], real))
+
+
 if __name__ == "__main__":
     unittest.main()

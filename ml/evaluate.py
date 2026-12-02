@@ -18,6 +18,7 @@ imported late so the tests run without them.
 import itertools
 import random
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -144,6 +145,13 @@ def trained(r):
     paths = [tip_path(x.samples) for x in r.train] + [join(parts) for parts in r.joined]
     number = {}
     return Network(fit(paths, [number.setdefault(c, len(number)) for c in classes]))
+
+
+def one_thread():
+    """For a process training a network: this small one trains no faster on more threads, so the rounds
+    train side by side, one thread each."""
+    import torch
+    torch.set_num_threads(1)
 
 
 def enrol_with_redos(lock, available):
@@ -425,10 +433,9 @@ def evaluate(recordings):
     split = [r for r in rounds(recordings) if r.users]  # a person with no long gestures has nothing to enrol
     if not split:
         raise SystemExit("No long gestures to enrol: record them first (#13).")
-    networks = []
-    for r in split:
-        print(f"training the network without {r.person}", flush=True)
-        networks.append(trained(r))
+    print(f"training the network without {', '.join(r.person for r in split)}, side by side", flush=True)
+    with ProcessPoolExecutor(len(split), initializer=one_thread) as pool:
+        networks = list(pool.map(trained, split))
     print(f"tuning the network on {len(split)} rounds", flush=True)
     limits = {"network": tune([Scored(r, b) for r, b in zip(split, networks)])}
     counts = [{"network": run(r, b, limits["network"])} for r, b in zip(split, networks)]
