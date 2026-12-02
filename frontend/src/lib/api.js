@@ -86,20 +86,25 @@ export async function apiRequest(path, { method = "GET", body, auth = true } = {
 
 export const api = {
   health: () => apiRequest("/api/health", { auth: false }),
-  startGestureCapture: () => apiRequest("/api/gesture-capture", { method: "POST", auth: false }),
-  stopGestureCapture: (captureToken) =>
-    apiRequest(`/api/gesture-capture/${encodeURIComponent(captureToken)}`, {
-      method: "DELETE",
-      auth: false,
-    }),
   register: (payload) => apiRequest("/api/auth/register", { method: "POST", body: payload, auth: false }),
   login: (payload) => apiRequest("/api/auth/login", { method: "POST", body: payload, auth: false }),
   logout: () => apiRequest("/api/auth/logout", { method: "POST", auth: true }),
   getSession: () => apiRequest("/api/auth/session", { auth: true }),
 
+  startGestureCapture: () => apiRequest("/api/gesture-capture", { method: "POST", auth: true }),
+  stopGestureCapture: (captureToken) =>
+    apiRequest(`/api/gesture-capture/${encodeURIComponent(captureToken)}`, {
+      method: "DELETE",
+      auth: true,
+    }),
+
   getMyProfile: () => apiRequest("/api/users/me", { auth: true }),
   updateMyProfile: (payload) => apiRequest("/api/users/me", { method: "PATCH", body: payload, auth: true }),
   deleteMyAccount: () => apiRequest("/api/users/me", { method: "DELETE", auth: true }),
+
+  getMyWandPin: () => apiRequest("/api/users/me/wand-pin", { auth: true }),
+  setMyWandPin: (payload) => apiRequest("/api/users/me/wand-pin", { method: "PUT", body: payload, auth: true }),
+  deleteMyWandPin: () => apiRequest("/api/users/me/wand-pin", { method: "DELETE", auth: true }),
 
   listAdminUsers: () => apiRequest("/api/admin/users", { auth: true }),
   deleteAdminUser: (userId) => apiRequest(`/api/admin/users/${userId}`, { method: "DELETE", auth: true }),

@@ -7,7 +7,13 @@ from app.schemas.auth import (
     UserPublic,
 )
 from app.schemas.lock import LockStatusResponse, RemoteUnlockResponse, UnlockLogPublic
-from app.schemas.users import DeleteAccountResponse, UpdateProfileRequest, UserDetail
+from app.schemas.users import (
+    DeleteAccountResponse,
+    SetWandPinRequest,
+    UpdateProfileRequest,
+    UserDetail,
+    WandPinStatusResponse,
+)
 
 __all__ = [
     "DeleteAccountResponse",
@@ -18,8 +24,10 @@ __all__ = [
     "RegisterRequest",
     "RemoteUnlockResponse",
     "SessionInfoResponse",
+    "SetWandPinRequest",
     "UnlockLogPublic",
     "UpdateProfileRequest",
     "UserDetail",
     "UserPublic",
+    "WandPinStatusResponse",
 ]

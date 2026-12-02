@@ -51,7 +51,7 @@ def test_register_user_and_admin_stores_bcrypt_hash_and_hides_password(api_clien
 
     res = client.post(
         "/api/auth/register",
-        json={"username": "alice", "gesture_sequence": [0, 2, 1, 3], "role": "user"},
+        json={"username": "alice", "password": "MySecretPassword123", "role": "user"},
     )
     assert res.status_code == 201
     body = res.json()
@@ -60,11 +60,10 @@ def test_register_user_and_admin_stores_bcrypt_hash_and_hides_password(api_clien
     assert "password_hash" not in body
     assert "password" not in body
 
-    # Arbitrary gesture sequence length (e.g. 1 gesture and 40 gestures)
-    long_seq = [i % 12 for i in range(40)]
+    # Long passwords (>72 bytes) also work safely via SHA-256 pre-hashing
     res_admin = client.post(
         "/api/auth/register",
-        json={"username": "admin_bob", "gesture_sequence": long_seq, "role": "admin"},
+        json={"username": "admin_bob", "password": "A" * 100, "role": "admin"},
     )
     assert res_admin.status_code == 201
     assert res_admin.json()["role"] == "admin"
@@ -73,7 +72,7 @@ def test_register_user_and_admin_stores_bcrypt_hash_and_hides_password(api_clien
         stored = db.scalar(select(User).where(User.username == "alice"))
         assert stored is not None
         assert stored.password_hash.startswith("$2b$")
-        assert "0,2,1,3" not in stored.password_hash
+        assert "MySecretPassword123" not in stored.password_hash
 
 
 def test_register_duplicate_username_returns_409(api_client):
@@ -81,31 +80,23 @@ def test_register_duplicate_username_returns_409(api_client):
 
     first = client.post(
         "/api/auth/register",
-        json={"username": "alice", "gesture_sequence": [1], "role": "user"},
+        json={"username": "alice", "password": "password123", "role": "user"},
     )
     assert first.status_code == 201
 
     dup = client.post(
         "/api/auth/register",
-        json={"username": "alice", "gesture_sequence": [2, 3], "role": "admin"},
+        json={"username": "alice", "password": "otherpassword123", "role": "admin"},
     )
     assert dup.status_code == 409
 
 
-@pytest.mark.parametrize(
-    "bad_sequence",
-    [
-        [],
-        [-1],
-        [0, -1, 2],
-        [-5],
-    ],
-)
-def test_register_rejects_empty_or_unsure_gesture_sequences(api_client, bad_sequence):
+@pytest.mark.parametrize("bad_password", ["", "1234567", "short", "        "])
+def test_register_rejects_passwords_shorter_than_8_chars_or_blank(api_client, bad_password):
     client, _SessionMaker, _app = api_client
     res = client.post(
         "/api/auth/register",
-        json={"username": "charlie", "gesture_sequence": bad_sequence, "role": "user"},
+        json={"username": "charlie", "password": bad_password, "role": "user"},
     )
     assert res.status_code == 422
 
@@ -115,24 +106,24 @@ def test_login_and_wrong_password_returns_401(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "alice", "gesture_sequence": [3, 0, 2], "role": "user"},
+        json={"username": "alice", "password": "correcthorse123", "role": "user"},
     )
 
-    bad_seq = client.post(
+    bad_pw = client.post(
         "/api/auth/login",
-        json={"username": "alice", "gesture_sequence": [3, 0, 1]},
+        json={"username": "alice", "password": "wrongpassword123"},
     )
-    assert bad_seq.status_code == 401
+    assert bad_pw.status_code == 401
 
     unknown_user = client.post(
         "/api/auth/login",
-        json={"username": "nobody", "gesture_sequence": [3, 0, 2]},
+        json={"username": "nobody", "password": "correcthorse123"},
     )
     assert unknown_user.status_code == 401
 
     ok = client.post(
         "/api/auth/login",
-        json={"username": "alice", "gesture_sequence": [3, 0, 2]},
+        json={"username": "alice", "password": "correcthorse123"},
     )
     assert ok.status_code == 200
     data = ok.json()
@@ -147,21 +138,19 @@ def test_logout_revokes_token_immediately_and_blocks_reuse(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "alice", "gesture_sequence": [1, 2], "role": "user"},
+        json={"username": "alice", "password": "password123", "role": "user"},
     )
     login_res = client.post(
         "/api/auth/login",
-        json={"username": "alice", "gesture_sequence": [1, 2]},
+        json={"username": "alice", "password": "password123"},
     )
     token_id = login_res.json()["token_id"]
     headers = {"Authorization": f"Bearer {token_id}"}
 
-    # Valid before logout
     session_res = client.get("/api/auth/session", headers=headers)
     assert session_res.status_code == 200
     assert session_res.json()["user"]["username"] == "alice"
 
-    # Logout revokes session
     logout_res = client.post("/api/auth/logout", headers=headers)
     assert logout_res.status_code == 200
 
@@ -170,12 +159,8 @@ def test_logout_revokes_token_immediately_and_blocks_reuse(api_client):
         assert row is not None
         assert row.revoked_at is not None
 
-    # Reusing the revoked token_id must fail with 401
-    reused_session = client.get("/api/auth/session", headers=headers)
-    assert reused_session.status_code == 401
-
-    reused_logout = client.post("/api/auth/logout", headers=headers)
-    assert reused_logout.status_code == 401
+    assert client.get("/api/auth/session", headers=headers).status_code == 401
+    assert client.post("/api/auth/logout", headers=headers).status_code == 401
 
 
 def test_expired_token_returns_401(api_client):
@@ -183,11 +168,11 @@ def test_expired_token_returns_401(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "dave", "gesture_sequence": [0], "role": "user"},
+        json={"username": "dave", "password": "password123", "role": "user"},
     )
     login_res = client.post(
         "/api/auth/login",
-        json={"username": "dave", "gesture_sequence": [0]},
+        json={"username": "dave", "password": "password123"},
     )
     token_id = login_res.json()["token_id"]
 
@@ -205,14 +190,15 @@ def test_mqtt_gesture_events_stream_to_capture_socket_only(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "stream_user", "gesture_sequence": [1], "role": "user"},
+        json={"username": "stream_user", "password": "password123", "role": "user"},
     )
     token_id = client.post(
         "/api/auth/login",
-        json={"username": "stream_user", "gesture_sequence": [1]},
+        json={"username": "stream_user", "password": "password123"},
     ).json()["token_id"]
+    headers = {"Authorization": f"Bearer {token_id}"}
 
-    cap = client.post("/api/gesture-capture")
+    cap = client.post("/api/gesture-capture", headers=headers)
     assert cap.status_code == 201
     capture_token = cap.json()["capture_token"]
 
@@ -232,7 +218,6 @@ def test_mqtt_gesture_events_stream_to_capture_socket_only(api_client):
         assert msg_unsure["gesture_id"] == -1
         assert msg_unsure["unsure"] is True
 
-        # device_status still goes to /ws/events (and no gesture leaked before it)
         app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
         msg_status = ws_events.receive_json()
         assert msg_status["type"] == "device_status"

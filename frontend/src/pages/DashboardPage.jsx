@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Activity,
   AlertCircle,
@@ -9,6 +10,7 @@ import {
   Lock,
   LockOpen,
   RefreshCw,
+  Wand2,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -331,6 +333,28 @@ export default function DashboardPage() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Wand Gesture PIN status bar */}
+      <div className="card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+        <div className="flex items-center gap-2.5 text-sm">
+          <Wand2 className="h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
+          <span className="font-medium">My Wand Gesture PIN:</span>
+          <span
+            className="rounded-full px-2.5 py-0.5 text-xs font-medium"
+            style={{
+              backgroundColor: user?.has_wand_pin ? "var(--success-soft)" : "var(--surface-2)",
+              color: user?.has_wand_pin ? "var(--success)" : "var(--text-muted)",
+            }}
+          >
+            {user?.has_wand_pin
+              ? `Configured (${user.wand_pin_length} ${user.wand_pin_length === 1 ? "gesture" : "gestures"})`
+              : "Not configured yet"}
+          </span>
+        </div>
+        <Link to="/profile" className="btn-outline px-3 py-1.5 text-xs">
+          {user?.has_wand_pin ? "Update Wand PIN" : "Record Wand PIN"}
+        </Link>
       </div>
 
       {/* Unlock History Logs Table */}

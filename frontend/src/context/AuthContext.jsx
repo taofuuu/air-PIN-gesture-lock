@@ -43,15 +43,16 @@ export function AuthProvider({ children }) {
     refreshUser();
   }, [refreshUser]);
 
-  const login = async (username, gestureSequence) => {
-    const res = await api.login({ username, gesture_sequence: gestureSequence });
+  const login = async (username, password) => {
+    const res = await api.login({ username, password });
     setStoredToken(res.token_id);
-    setUser(res.user);
-    return res.user;
+    const profile = await api.getMyProfile().catch(() => res.user);
+    setUser(profile);
+    return profile;
   };
 
-  const register = async (username, gestureSequence, role) => {
-    return api.register({ username, gesture_sequence: gestureSequence, role });
+  const register = async (username, password, role) => {
+    return api.register({ username, password, role });
   };
 
   const logout = async () => {

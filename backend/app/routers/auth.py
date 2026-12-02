@@ -17,7 +17,7 @@ from app.schemas.auth import (
     SessionInfoResponse,
     UserPublic,
 )
-from app.services.security import hash_gesture_password, verify_gesture_password
+from app.services.security import hash_account_password, verify_account_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -33,7 +33,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 
     user = User(
         username=payload.username,
-        password_hash=hash_gesture_password(payload.gesture_sequence),
+        password_hash=hash_account_password(payload.password),
         role=payload.role,
     )
     db.add(user)
@@ -52,10 +52,10 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
     user = db.scalar(select(User).where(User.username == payload.username))
-    if user is None or not verify_gesture_password(payload.gesture_sequence, user.password_hash):
+    if user is None or not verify_account_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or gesture password",
+            detail="Invalid username or password",
         )
 
     settings = get_settings()
@@ -82,6 +82,7 @@ async def logout(
     db.add(session)
     db.commit()
     await request.app.state.ws_hub.close_for_token(session.token_id, code=1008)
+    await request.app.state.gesture_capture.stop_for_token(session.token_id)
     return LogoutResponse(detail="Logged out successfully")
 
 

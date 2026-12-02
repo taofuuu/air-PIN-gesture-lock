@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import secrets
 import time
 from typing import Any
+import uuid
 
 from fastapi import WebSocket
 
@@ -15,6 +16,8 @@ class WandBusyError(Exception):
 @dataclass
 class ActiveCapture:
     token: str
+    owner_token_id: uuid.UUID | None
+    owner_user_id: uuid.UUID | None
     expires_monotonic: float
     expires_at: datetime
     websocket: WebSocket | None = None
@@ -57,7 +60,12 @@ class GestureCaptureManager:
                 ws_to_close = await self._expire_active_locked()
         await self._close_socket_quietly(ws_to_close, code=1008, reason="Capture expired")
 
-    async def start_capture(self) -> dict[str, Any]:
+    async def start_capture(
+        self,
+        *,
+        owner_token_id: uuid.UUID | None = None,
+        owner_user_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
         stale_ws: WebSocket | None = None
         async with self._lock:
             if self._active is not None:
@@ -78,6 +86,8 @@ class GestureCaptureManager:
 
             self._active = ActiveCapture(
                 token=token,
+                owner_token_id=owner_token_id,
+                owner_user_id=owner_user_id,
                 expires_monotonic=now_mono + self._ttl_seconds,
                 expires_at=expires_at,
                 websocket=None,
@@ -100,6 +110,20 @@ class GestureCaptureManager:
                 stopped = True
         await self._close_socket_quietly(ws_to_close, code=1000, reason="Capture stopped")
         return stopped
+
+    async def stop_for_token(self, owner_token_id: uuid.UUID) -> None:
+        ws_to_close: WebSocket | None = None
+        async with self._lock:
+            if self._active is not None and self._active.owner_token_id == owner_token_id:
+                ws_to_close = await self._expire_active_locked()
+        await self._close_socket_quietly(ws_to_close, code=1008, reason="Session revoked")
+
+    async def stop_for_user(self, owner_user_id: uuid.UUID) -> None:
+        ws_to_close: WebSocket | None = None
+        async with self._lock:
+            if self._active is not None and self._active.owner_user_id == owner_user_id:
+                ws_to_close = await self._expire_active_locked()
+        await self._close_socket_quietly(ws_to_close, code=1008, reason="Account deleted")
 
     async def attach_socket(self, token: str | None, websocket: WebSocket) -> bool:
         if not token:

@@ -1,8 +1,10 @@
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
+from app.dependencies import get_current_session
+from app.models import UserSession
 from app.services.gesture_capture import GestureCaptureManager, WandBusyError
 
 router = APIRouter(prefix="/api", tags=["gesture-capture"])
@@ -23,10 +25,16 @@ class StopCaptureResponse(BaseModel):
     response_model=GestureCaptureResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def start_gesture_capture(request: Request) -> GestureCaptureResponse:
+async def start_gesture_capture(
+    request: Request,
+    session: UserSession = Depends(get_current_session),
+) -> GestureCaptureResponse:
     manager: GestureCaptureManager = request.app.state.gesture_capture
     try:
-        capture = await manager.start_capture()
+        capture = await manager.start_capture(
+            owner_token_id=session.token_id,
+            owner_user_id=session.user_id,
+        )
     except WandBusyError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -36,7 +44,11 @@ async def start_gesture_capture(request: Request) -> GestureCaptureResponse:
 
 
 @router.delete("/gesture-capture/{capture_token}", response_model=StopCaptureResponse)
-async def stop_gesture_capture(capture_token: str, request: Request) -> StopCaptureResponse:
+async def stop_gesture_capture(
+    capture_token: str,
+    request: Request,
+    _session: UserSession = Depends(get_current_session),
+) -> StopCaptureResponse:
     manager: GestureCaptureManager = request.app.state.gesture_capture
     await manager.stop_capture(capture_token)
     return StopCaptureResponse(detail="Gesture capture stopped")
