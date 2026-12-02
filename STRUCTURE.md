@@ -99,9 +99,21 @@ neither a digit nor a wrong digit, and the user is asked to repeat
 **4. STM32 to ESP32** (`link.h`, UART 115200 8N1, one text line per message)
 
 ```
-STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL
+STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock)
+                 MATCH <slot>    NO MATCH     UNSURE         (secret gestures)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
 ```
+
+`GESTURE <id>` belongs to the four-stroke lock. Under secret gestures the lock reports
+`MATCH <slot>`, `NO MATCH` or `UNSURE` instead: a no match is a failed attempt and an unsure is not,
+so they stay separate lines. A slot is a small plain int that only the dashboard's database maps to a
+user, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
+([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
+the four-stroke lock is removed.
+
+Enrolment recordings do not use this link. One is about 2.5 KB, so they travel on their own MQTT
+topic as the seven-column CSV `ml/collect.py` already writes
+([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
