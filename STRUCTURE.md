@@ -30,7 +30,6 @@ air-PIN-gesture-lock/
 │   ├── stm32/                STM32CubeIDE project, NUCLEO-F411RE          shared
 │   │   ├── *.ioc             CubeMX pins and peripherals                 shared
 │   │   ├── test/             PC unit tests (gesture, button, relay, link)
-│   │   │   └── test_link.c   link.c protocol test on a PC                ESP32
 │   │   └── Core/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
@@ -113,13 +112,16 @@ ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
 
-**5. ESP32 to backend** (MQTT over TLS)
+**5. ESP32 to backend** (MQTT; TLS on 8883 to the cloud broker, plain 1883 to the local broker in `docker-compose.yml`)
 
 | Topic | Direction | Payload |
 |-------|-----------|---------|
 | `wand/events` | ESP32 → backend | Same text lines as interface 4: `GESTURE <id>`, `UNLOCK OK`, `UNLOCK FAIL` |
 | `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
+
+All three topics use QoS 1. Only `wand/status` is retained; `wand/events` and `wand/cmd` must not be
+retained, or a stored `OPEN` would unlock the door on every reconnect.
 
 ## Working rules
 
