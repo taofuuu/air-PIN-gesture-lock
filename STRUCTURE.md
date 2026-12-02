@@ -18,6 +18,7 @@ air-PIN-gesture-lock/
 ├── STRUCTURE.md              this file
 ├── GLOSSARY.md               the words we use for the domain
 ├── CLAUDE.md                 where AI agents find the issue tracker and these docs
+├── docker-compose.yml        local PostgreSQL and Mosquitto MQTT broker  ESP32
 ├── docs/adr/                 decisions that are hard to undo, and why
 ├── docs/agents/              issue tracker, triage labels and domain docs for AI agents
 ├── hardware/
@@ -28,7 +29,8 @@ air-PIN-gesture-lock/
 ├── firmware/
 │   ├── stm32/                STM32CubeIDE project, NUCLEO-F411RE          shared
 │   │   ├── *.ioc             CubeMX pins and peripherals                 shared
-│   │   ├── test/             gesture.c on a PC, with a fake network      ML
+│   │   ├── test/             PC unit tests (gesture, button, relay, link)
+│   │   │   └── test_link.c   link.c protocol test on a PC                ESP32
 │   │   └── Core/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
@@ -41,8 +43,13 @@ air-PIN-gesture-lock/
 │   │           ├── pin.c     gesture sequence -> PIN check               PIN mapping
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
 │   │           └── tool_*.c  bench firmware, one per build configuration (tool.h)
-│   └── esp32/                ESP32 project: Wi-Fi, web server            ESP32
-│       └── data/             dashboard HTML/CSS/JS served by the ESP32   ESP32
+│   └── esp32/                ESP32 UART <-> MQTT bridge                  ESP32
+│       └── esp32_bridge/     Arduino IDE sketch and config template      ESP32
+├── backend/                  FastAPI API, WebSocket hub and PostgreSQL   ESP32
+│   ├── app/                  routers, models, schemas, MQTT/WS services  ESP32
+│   └── tests/                pytest suite (cd backend && pytest)         ESP32
+├── frontend/                 React + Vite + Tailwind web dashboard       ESP32
+├── infra/                    local dev config (Mosquitto MQTT broker)    ESP32
 └── ml/                       training on the PC                          ML
     ├── collect.py            records labelled gestures from the Nucleo's USB serial
     ├── dataset.py            loads ml/data/ as raw recordings for training
@@ -106,6 +113,14 @@ ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
 
+**5. ESP32 to backend** (MQTT over TLS)
+
+| Topic | Direction | Payload |
+|-------|-----------|---------|
+| `wand/events` | ESP32 → backend | Same text lines as interface 4: `GESTURE <id>`, `UNLOCK OK`, `UNLOCK FAIL` |
+| `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
+| `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
+
 ## Working rules
 
 - Work on a short branch from `main`, named after the change, and merge it through a pull
@@ -122,4 +137,5 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
   - Firmware logic: `firmware/stm32/test/*.c` run on a PC with gcc; the command is at the top
     of each file.
   - PIN mapping: feed `pin_add()` fake gesture ids.
+  - Backend: `cd backend && pytest` runs the API, WebSocket, auth, and MQTT handler suite on a PC.
   - ESP32: type the line protocol into a USB-serial terminal instead of a real STM32.
