@@ -18,11 +18,13 @@ comes back.
    writes and `ml/dataset.py` reads — `ax,ay,az,gx,gy,gz,btn` as int16 raw counts at 100 Hz, up to
    five lead-in rows with `btn` 0, then 30 to 200 rows with `btn` 1. The lock, the dashboard and
    `ml/` share one representation and nothing re-encodes samples.
-3. **Recordings travel on their own MQTT topic, one recording per message**, not on interface 4. A
-   recording is about 2.5 KB; interface 4's other messages are a dozen characters, and one text line
-   per message is the wrong shape for samples.
-4. **The lock fetches with a credential of its own, never a user session.** Rebuilding covers every
-   slot, so the download reads every user's secret. No user may be able to ask for that.
+3. **Recordings move over HTTPS, in both directions, and touch neither interface 4 nor interface 5.**
+   A recording is about 2.5 KB, which is the wrong shape for a protocol whose other messages are a
+   dozen characters, and interface 5 publishes from the ESP32 at QoS 0. A secret that has to be
+   reproduced exactly is only worth sending over a transport that acknowledges each recording.
+4. **The lock uses one credential of its own for both directions, never a user session.** Rebuilding
+   covers every slot, so the download reads every user's secret. No user may be able to ask for
+   that, and the upload is authenticated by the same credential rather than a second one.
 5. **A recording is never shown back.** Not to its owner, not to an admin, not in an API response.
    ADR 0005 already says a recording is the secret itself: whoever sees one knows what to perform.
 
@@ -30,7 +32,12 @@ comes back.
 
 - **Reuse `/ws/gestures` and interface 4.** Rejected. That path carries one integer per gesture.
   Samples are three orders of magnitude larger, and widening a protocol built for short lines to
-  carry kilobytes costs more than a second topic.
+  carry kilobytes costs more than a transport that already exists.
+- **A new MQTT topic, one recording per message.** Rejected on the strength of interface 5, which
+  records that PubSubClient on the ESP32 can only publish at QoS 0: a recording could be dropped on
+  a bad link with nothing anywhere to say so, and the library's packet buffer would have to be
+  raised well past its default to carry 2.5 KB at all. An enrolment silently short one of five takes
+  is worse than one that fails loudly.
 - **A compact binary format for the wire.** Rejected. It is a third representation of the same
   samples, and `ml/` would need a reader for it to inspect what a lock actually stored. The CSV is
   about 2.9 KB, roughly 250 ms at 115200 baud, which buys nothing worth a private format.
@@ -45,6 +52,9 @@ comes back.
   confidential, or keeping the recordings anywhere is pointless.
 - The lock needs a credential, so the firmware image now contains a secret. Where it comes from, and
   how it is rotated or revoked when a board is lost, is not answered here and needs its own decision.
+- The ESP32 needs an HTTPS client, with the root CA it already uses to verify the broker. ADR 0005's
+  download needs that same client, so enrolment and rebuilding share one dependency instead of
+  adding two, and neither works on a board that can only speak MQTT.
 - Deleting a user has a second half. ADR 0006 says removing a user means deleting their secret
   gesture; with the recordings in the database, the lock also has to be told, or it keeps opening for
   that person until it next rebuilds.
