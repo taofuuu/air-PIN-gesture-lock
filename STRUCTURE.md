@@ -105,9 +105,23 @@ neither a digit nor a wrong digit, and the user is asked to repeat
 **4. STM32 to ESP32** (`link.h`, UART 115200 8N1, one text line per message)
 
 ```
-STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL
+STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock)
+                 MATCH <slot>    NO MATCH     UNSURE         (secret gestures)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
 ```
+
+`GESTURE <id>` belongs to the four-stroke lock. Under secret gestures the lock reports
+`MATCH <slot>`, `NO MATCH` or `UNSURE` instead: a no match is a failed attempt and an unsure is not,
+so they stay separate lines. A slot is a small plain int that only the dashboard's database maps to a
+user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
+([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
+the four-stroke lock is removed.
+
+Enrolment recordings cross this wire too, because the IMU is on the STM32 and Wi-Fi is on the ESP32,
+but not as the lines above: a recording is kilobytes, and both ends read 64-byte lines and drop
+unknown ones. They go in a bulk transfer with its own framing and an acknowledgement per recording,
+as the seven-column CSV `ml/collect.py` already writes. The framing is not defined yet
+([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
@@ -116,7 +130,7 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 
 | Topic | Direction | Payload |
 |-------|-----------|---------|
-| `wand/events` | ESP32 → backend | Same text lines as interface 4: `GESTURE <id>`, `UNLOCK OK`, `UNLOCK FAIL` |
+| `wand/events` | ESP32 → backend | The same text lines interface 4 defines, whichever lock is built |
 | `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
 
@@ -125,6 +139,12 @@ because PubSubClient on the ESP32 can only publish at QoS 0, so an event can be 
 and the backend's QoS 1 subscription cannot change that. Only `wand/status` is retained;
 `wand/events` and `wand/cmd` must not be retained, or a stored `OPEN` would unlock the door on
 every reconnect.
+
+Enrolment recordings do not use MQTT at all. At QoS 0 a dropped recording would never be reported,
+and PubSubClient's packet buffer would have to be raised well past its default to carry one, so
+between the ESP32 and the backend they move over HTTPS instead. The ESP32 verifies the backend with
+the root CA of the backend's host, which need not be the broker's
+([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
 
 ## Working rules
 
