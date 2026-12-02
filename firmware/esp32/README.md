@@ -49,3 +49,20 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
    - `GESTURE -1` → triggers the *"Gesture unclear (-1)"* warning on the web without adding a dot.
    - `UNLOCK OK` / `UNLOCK FAIL` → logs a hardware unlock event to PostgreSQL and updates the live dashboard table.
 4. Click **Remote Unlock** on the React dashboard → Serial Monitor prints `[CMD -> STM32] OPEN` and ESP32 emits `OPEN\n` on `GPIO 17`.
+
+## 6. Check the Event Replay Queue
+
+`wand/events` publishes at QoS 0, so the sketch buffers events the broker will not take and resends them on reconnect, but only while they are under five seconds old ([ADR 0010](../../docs/adr/0010-wand-events-are-replayed-only-while-fresh.md)).
+
+1. Turn the hotspot off, wait for `[MQTT] Connecting to ...` to start failing, then type `UNLOCK OK` → Serial Monitor prints `[USB] Queued for replay: UNLOCK OK`.
+2. Turn it back on. If the ESP32 is publishing again **within five seconds of that line being typed**, Serial Monitor prints `[replay -> MQTT wand/events] UNLOCK OK (OK)` and the row appears in the dashboard's unlock log.
+3. Otherwise it prints `[replay] Older than 5000 ms, dropped: UNLOCK OK` and no row appears. That loss is deliberate: the log stores the arrival time, so a late replay would be dated wrong.
+
+The five seconds run from when the event was queued, not from when the hotspot returns, and a Wi-Fi reconnect plus the TLS handshake can use most of it. So expect step 3 for a Wi-Fi drop and step 2 for a broker that merely blinks; raise `EVENT_QUEUE_MAX_AGE_MS` in `esp32_bridge/event_queue.h` if the hardware says the window is too tight.
+
+The queue holds eight events and drops the oldest when full. To run its PC test, from `firmware/esp32`:
+
+```
+gcc -Wall -Wextra -Iesp32_bridge test/test_event_queue.c -o test_event_queue.exe
+./test_event_queue.exe
+```

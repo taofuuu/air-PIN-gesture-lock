@@ -27,6 +27,7 @@
 #include <PubSubClient.h>
 
 #include "config.h"
+#include "event_queue.h"
 
 HardwareSerial STM32Serial(1);
 
@@ -45,6 +46,8 @@ static bool stm32LineOverflow = false;
 static char usbLineBuf[64];
 static size_t usbLineLen = 0;
 static bool usbLineOverflow = false;
+
+static EventQueue eventQueue;
 
 static unsigned long lastWifiRetryMs = 0;
 static unsigned long lastMqttRetryMs = 0;
@@ -86,6 +89,46 @@ static bool isValidProtocolLine(const char *line)
   return false;
 }
 
+static void queueForReplay(const char *line, const char *origin)
+{
+  int lostOldest = event_queue_push(&eventQueue, line, millis());
+  if (lostOldest)
+  {
+    Serial.printf("[%s] Replay queue full, oldest event lost\n", origin);
+  }
+  Serial.printf("[%s] Queued for replay: %s\n", origin, line);
+}
+
+/* Resend what the broker missed, oldest first, dropping whatever went stale while it was away */
+static void flushEventQueue()
+{
+  while (event_queue_count(&eventQueue) > 0)
+  {
+    const char *line = event_queue_peek(&eventQueue);
+
+    if (event_queue_front_expired(&eventQueue, millis()))
+    {
+      Serial.printf("[replay] Older than %u ms, dropped: %s\n", EVENT_QUEUE_MAX_AGE_MS, line);
+    }
+    else if (!event_queue_retry_due(&eventQueue, millis()))
+    {
+      return; /* Still backing off from a refused publish */
+    }
+    else if (mqttClient.publish(MQTT_TOPIC_EVENTS, line, false))
+    {
+      Serial.printf("[replay -> MQTT %s] %s (OK)\n", MQTT_TOPIC_EVENTS, line);
+    }
+    else
+    {
+      /* Refused again: leave it queued and wait before the next try */
+      event_queue_note_failure(&eventQueue, millis());
+      return;
+    }
+
+    event_queue_pop(&eventQueue);
+  }
+}
+
 static void handleWandLine(const char *rawLine, const char *origin)
 {
   char line[64];
@@ -113,14 +156,21 @@ static void handleWandLine(const char *rawLine, const char *origin)
     return;
   }
 
-  if (!mqttClient.connected())
+  /* Queue while the broker is away, and keep queueing while a replay is still pending, so the
+     backend sees the events in the order the wand produced them (#54, ADR 0010) */
+  if (!mqttClient.connected() || event_queue_count(&eventQueue) > 0)
   {
-    Serial.printf("[%s] MQTT offline, dropped: %s\n", origin, line);
+    queueForReplay(line, origin);
     return;
   }
 
   bool ok = mqttClient.publish(MQTT_TOPIC_EVENTS, line, false);
   Serial.printf("[%s -> MQTT %s] %s (%s)\n", origin, MQTT_TOPIC_EVENTS, line, ok ? "OK" : "FAIL");
+  if (!ok)
+  {
+    queueForReplay(line, origin);
+    event_queue_note_failure(&eventQueue, millis());
+  }
 }
 
 static void pollStreamLines(
@@ -282,6 +332,8 @@ static void ensureMqttConnected()
 
 void setup()
 {
+  event_queue_init(&eventQueue);
+
   Serial.begin(115200);
   delay(500);
   Serial.println("\n=== Air PIN Gesture Lock — ESP32-S3 Bridge ===");
@@ -310,6 +362,7 @@ void loop()
   if (mqttClient.connected())
   {
     mqttClient.loop();
+    flushEventQueue();
   }
 
   /* Read protocol lines from physical STM32 UART */
