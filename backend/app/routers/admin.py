@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.dependencies import require_admin
 from app.models import User
-from app.routers.users import serialize_user_detail
-from app.schemas.users import DeleteAccountResponse, UserDetail
+from app.routers.users import ensure_other_admin_remains, serialize_user_detail
+from app.schemas.users import DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -26,6 +26,36 @@ def list_all_users(
     return [serialize_user_detail(u) for u in users]
 
 
+@router.patch("/users/{user_id}", response_model=UserDetail)
+async def update_user_role(
+    user_id: uuid.UUID,
+    payload: UpdateUserRoleRequest,
+    request: Request,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> UserDetail:
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    if payload.role == target.role:
+        return serialize_user_detail(target)
+
+    if payload.role != "admin":
+        ensure_other_admin_remains(db, target)
+    target.role = payload.role
+    db.add(target)
+    db.commit()
+    db.refresh(target)
+    # An open events socket keeps the role it connected with, so end them and let the client
+    # reconnect under the new one. Not 1008: the dashboard reads that code as a session that is
+    # gone and stops reconnecting.
+    await request.app.state.ws_hub.close_for_user(user_id, code=1001)
+    return serialize_user_detail(target)
+
+
 @router.delete("/users/{user_id}", response_model=DeleteAccountResponse)
 async def delete_user_by_admin(
     user_id: uuid.UUID,
@@ -39,6 +69,7 @@ async def delete_user_by_admin(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
+    ensure_other_admin_remains(db, target)
     db.delete(target)
     db.commit()
     await request.app.state.ws_hub.close_for_user(user_id, code=1008)

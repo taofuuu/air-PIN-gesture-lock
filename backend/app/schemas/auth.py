@@ -20,7 +20,7 @@ class UserPublic(BaseModel):
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
     password: str = Field(..., min_length=MIN_ACCOUNT_PASSWORD_LENGTH, max_length=256)
-    role: Literal["user", "admin"] = "user"
+    # No role: whoever registers becomes a "user" (see app.routers.auth.register)
 
     @field_validator("username")
     @classmethod

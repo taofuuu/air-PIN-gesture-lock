@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AlertCircle, Loader2, Shield, User } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 
 import AuthShell from "../components/AuthShell";
 import PasswordInput from "../components/PasswordInput";
@@ -13,7 +13,6 @@ export default function RegisterPage() {
   const navigate = useNavigate();
 
   const [username, setUsername] = useState("");
-  const [role, setRole] = useState("user");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -34,7 +33,7 @@ export default function RegisterPage() {
     setError("");
     setSubmitting(true);
     try {
-      await register(username.trim(), password, role);
+      await register(username.trim(), password);
       navigate("/login", {
         replace: true,
         state: {
@@ -88,44 +87,6 @@ export default function RegisterPage() {
             className="input-field"
             disabled={submitting}
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <span className="block text-sm font-medium">Account Role</span>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { id: "user", label: "User", desc: "Wand PIN, unlock & own logs", icon: User },
-              { id: "admin", label: "Admin", desc: "Manage users & all logs", icon: Shield },
-            ].map(({ id, label, desc, icon: Icon }) => {
-              const selected = role === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setRole(id)}
-                  disabled={submitting}
-                  className="flex items-start gap-2.5 rounded-lg p-3 text-left transition cursor-pointer"
-                  style={{
-                    backgroundColor: selected ? "var(--accent-soft)" : "var(--surface-2)",
-                    border: selected ? "1px solid var(--accent)" : "1px solid var(--border)",
-                  }}
-                >
-                  <Icon
-                    className="mt-0.5 h-4 w-4 shrink-0"
-                    style={{ color: selected ? "var(--accent)" : "var(--text-muted)" }}
-                  />
-                  <div>
-                    <div className="text-xs font-semibold" style={{ color: "var(--text)" }}>
-                      {label}
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {desc}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         <PasswordInput

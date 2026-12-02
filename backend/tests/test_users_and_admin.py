@@ -12,6 +12,7 @@ from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
 from app.models import User, UserLockPin
 from app.schemas.users import UserDetail
+from tests.helpers import force_role
 
 
 @pytest.fixture()
@@ -50,16 +51,20 @@ def api_client():
 def _register_and_login(client: TestClient, username: str, password: str, role: str = "user"):
     reg = client.post(
         "/api/auth/register",
-        json={"username": username, "password": password, "role": role},
+        json={"username": username, "password": password},
     )
     assert reg.status_code == 201, reg.text
+    body = reg.json()
+    if body["role"] != role:
+        force_role(client, username, role)
+        body["role"] = role
     login = client.post(
         "/api/auth/login",
         json={"username": username, "password": password},
     )
     assert login.status_code == 200, login.text
     token = login.json()["token_id"]
-    return reg.json(), {"Authorization": f"Bearer {token}"}
+    return body, {"Authorization": f"Bearer {token}"}
 
 
 def test_get_and_update_own_profile_requires_current_password(api_client):
@@ -277,6 +282,7 @@ def test_admin_can_delete_regular_user_other_admin_and_self(api_client):
     alice, user_headers = _register_and_login(client, "alice", "alicepass1", role="user")
     admin1, admin1_headers = _register_and_login(client, "admin1", "adminpass1", role="admin")
     admin2, admin2_headers = _register_and_login(client, "admin2", "adminpass2", role="admin")
+    admin3, admin3_headers = _register_and_login(client, "admin3", "adminpass3", role="admin")
 
     assert client.delete(f"/api/admin/users/{admin2['id']}", headers=user_headers).status_code == 403
     assert client.delete(f"/api/admin/users/{uuid.uuid4()}", headers=admin1_headers).status_code == 404
@@ -284,11 +290,77 @@ def test_admin_can_delete_regular_user_other_admin_and_self(api_client):
     assert client.delete(f"/api/admin/users/{alice['id']}", headers=admin1_headers).status_code == 200
     assert client.get("/api/users/me", headers=user_headers).status_code == 401
 
-    assert client.delete(f"/api/admin/users/{admin2['id']}", headers=admin1_headers).status_code == 200
-    assert client.get("/api/users/me", headers=admin2_headers).status_code == 401
+    assert client.delete(f"/api/admin/users/{admin3['id']}", headers=admin1_headers).status_code == 200
+    assert client.get("/api/users/me", headers=admin3_headers).status_code == 401
 
+    # Deleting itself is allowed because admin2 is left behind
     assert client.delete(f"/api/admin/users/{admin1['id']}", headers=admin1_headers).status_code == 200
     assert client.get("/api/users/me", headers=admin1_headers).status_code == 401
+    assert client.get("/api/users/me", headers=admin2_headers).status_code == 200
+
+
+def test_admin_can_change_another_users_role_and_regular_user_is_forbidden(api_client):
+    client, _SessionMaker, _app = api_client
+    alice, user_headers = _register_and_login(client, "alice", "alicepass1", role="user")
+    _boss, admin_headers = _register_and_login(client, "boss", "bosspass12", role="admin")
+    alice_token = user_headers["Authorization"].split()[1]
+
+    assert client.get("/api/admin/users", headers=user_headers).status_code == 403
+    role_url = f"/api/admin/users/{alice['id']}"
+    # The role it already has changes nothing
+    assert client.patch(role_url, headers=admin_headers, json={"role": "user"}).json()["role"] == "user"
+    assert client.patch(role_url, headers=user_headers, json={"role": "admin"}).status_code == 403
+    assert client.patch(role_url, headers=admin_headers, json={"role": "root"}).status_code == 422
+    assert (
+        client.patch(
+            f"/api/admin/users/{uuid.uuid4()}", headers=admin_headers, json={"role": "admin"}
+        ).status_code
+        == 404
+    )
+
+    promoted = client.patch(role_url, headers=admin_headers, json={"role": "admin"})
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["role"] == "admin"
+    assert client.get("/api/admin/users", headers=user_headers).status_code == 200
+
+    # A role change closes that user's event sockets, which carry the old role's scope
+    with client.websocket_connect(f"/ws/events?token={alice_token}") as ws_alice:
+        demoted = client.patch(role_url, headers=admin_headers, json={"role": "user"})
+        assert demoted.status_code == 200
+        assert demoted.json()["role"] == "user"
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws_alice.receive_json()
+        assert exc_info.value.code == 1001
+
+    # The token outlives the close, so the dashboard reconnects under the new role
+    with client.websocket_connect(f"/ws/events?token={alice_token}") as ws_reconnected:
+        _app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
+        assert ws_reconnected.receive_json()["type"] == "device_status"
+
+    # The session stays valid, but it is no longer an admin's
+    assert client.get("/api/users/me", headers=user_headers).status_code == 200
+    assert client.get("/api/admin/users", headers=user_headers).status_code == 403
+
+
+def test_last_admin_cannot_be_demoted_or_deleted(api_client):
+    client, _SessionMaker, _app = api_client
+    _alice, _user_headers = _register_and_login(client, "alice", "alicepass1", role="user")
+    boss, admin_headers = _register_and_login(client, "boss", "bosspass12", role="admin")
+    boss_url = f"/api/admin/users/{boss['id']}"
+
+    assert client.patch(boss_url, headers=admin_headers, json={"role": "user"}).status_code == 409
+    assert client.delete(boss_url, headers=admin_headers).status_code == 409
+    assert client.delete("/api/users/me", headers=admin_headers).status_code == 409
+
+    # Still the admin, and still the only one
+    assert client.get("/api/admin/users", headers=admin_headers).status_code == 200
+
+    # A second admin makes demoting the first one allowed
+    second, second_headers = _register_and_login(client, "boss2", "bosspass13", role="admin")
+    assert client.patch(boss_url, headers=second_headers, json={"role": "user"}).status_code == 200
+    assert client.patch(
+        f"/api/admin/users/{second['id']}", headers=second_headers, json={"role": "user"}
+    ).status_code == 409
 
 
 def test_changing_password_revokes_other_sessions_and_closes_their_websockets(api_client):
