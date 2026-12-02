@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Radio, RotateCcw, Square } from "lucide-react";
 
-import { getEventsWsUrl } from "../lib/api";
+import { api, getGesturesWsUrl } from "../lib/api";
 
 /**
  * Reusable real-time IoT Gesture Password input widget.
- * Connects to WS /ws/events only while listening.
- * - Accepts any integer gesture_id >= 0 (no hardcoded gesture names, per ADR 0001).
- * - Warns and ignores gesture_id === -1 (unsure, per ADR 0002).
- * - Displays masked dots (●) so raw gesture IDs are never shown on screen.
+ * Uses exclusive capture sessions (Issue #33):
+ * - Calls POST /api/gesture-capture to acquire a short-lived capture token (~60s).
+ * - Connects to WS /ws/gestures?capture=<token> so only this widget receives wand gestures.
+ * - Shows "wand busy" if another page already holds the live capture (HTTP 409).
+ * - Ends capture automatically on Stop, form submit (disabled), or unmount.
  */
 export default function GesturePasswordInput({
   label = "Gesture Password (IoT Wand)",
@@ -21,6 +22,8 @@ export default function GesturePasswordInput({
   const [wsState, setWsState] = useState("idle"); // idle | connecting | open | error
   const [warning, setWarning] = useState("");
   const wsRef = useRef(null);
+  const captureTokenRef = useRef(null);
+  const stoppingRef = useRef(false);
   const latestValueRef = useRef(value);
   const latestOnChangeRef = useRef(onChange);
 
@@ -32,27 +35,69 @@ export default function GesturePasswordInput({
     latestOnChangeRef.current = onChange;
   }, [onChange]);
 
-  const stopListening = () => {
-    setListening(false);
-    setWsState("idle");
+  const releaseCapture = useCallback(() => {
+    stoppingRef.current = true;
+    const activeToken = captureTokenRef.current;
+    captureTokenRef.current = null;
+
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
     }
-  };
+
+    if (activeToken) {
+      api.stopGestureCapture(activeToken).catch(() => {
+        // Ignore network/already-expired cleanup errors
+      });
+    }
+
+    setListening(false);
+    setWsState("idle");
+  }, []);
+
+  // Stop capture when parent form starts submitting or component unmounts
+  useEffect(() => {
+    if (disabled && (listening || captureTokenRef.current)) {
+      releaseCapture();
+    }
+  }, [disabled, listening, releaseCapture]);
 
   useEffect(() => {
-    if (!listening || disabled) {
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
+    return () => {
+      releaseCapture();
+    };
+  }, [releaseCapture]);
+
+  const startCapture = async () => {
+    if (disabled || listening) return;
+    setWarning("");
+    setWsState("connecting");
+    setListening(true);
+    stoppingRef.current = false;
+
+    let token = null;
+    try {
+      const res = await api.startGestureCapture();
+      token = res.capture_token;
+      captureTokenRef.current = token;
+    } catch (err) {
+      setListening(false);
+      setWsState("error");
+      if (err.status === 409) {
+        setWarning("Wand busy — another page is currently capturing a gesture password.");
+      } else {
+        setWarning(err.message || "Could not start gesture capture.");
       }
       return;
     }
 
-    setWsState("connecting");
-    setWarning("");
-    const ws = new WebSocket(getEventsWsUrl());
+    // If user clicked Stop or unmounted while POST was in flight, release immediately
+    if (stoppingRef.current || captureTokenRef.current !== token) {
+      api.stopGestureCapture(token).catch(() => {});
+      return;
+    }
+
+    const ws = new WebSocket(getGesturesWsUrl(token));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -87,23 +132,24 @@ export default function GesturePasswordInput({
       setWarning("Cannot connect to gesture stream. Check that the FastAPI backend is running.");
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       wsRef.current = null;
+      captureTokenRef.current = null;
       setListening(false);
-      setWsState((prev) => (prev === "error" ? "error" : "idle"));
+      if (!stoppingRef.current && event.code === 1008) {
+        setWsState("idle");
+        setWarning("Gesture capture expired — click Start Gesture Input to continue.");
+      } else {
+        setWsState((prev) => (prev === "error" ? "error" : "idle"));
+      }
     };
-
-    return () => {
-      ws.close();
-      wsRef.current = null;
-    };
-  }, [listening, disabled]);
+  };
 
   const handleToggle = () => {
     if (listening) {
-      stopListening();
+      releaseCapture();
     } else {
-      setListening(true);
+      startCapture();
     }
   };
 

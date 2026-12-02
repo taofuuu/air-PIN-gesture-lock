@@ -21,6 +21,10 @@ export function getEventsWsUrl(token = getStoredToken()) {
   return `${base}?token=${encodeURIComponent(token)}`;
 }
 
+export function getGesturesWsUrl(captureToken) {
+  return `${WS_BASE_URL}/ws/gestures?capture=${encodeURIComponent(captureToken)}`;
+}
+
 export class ApiError extends Error {
   constructor(message, status, data = null) {
     super(message);
@@ -82,6 +86,12 @@ export async function apiRequest(path, { method = "GET", body, auth = true } = {
 
 export const api = {
   health: () => apiRequest("/api/health", { auth: false }),
+  startGestureCapture: () => apiRequest("/api/gesture-capture", { method: "POST", auth: false }),
+  stopGestureCapture: (captureToken) =>
+    apiRequest(`/api/gesture-capture/${encodeURIComponent(captureToken)}`, {
+      method: "DELETE",
+      auth: false,
+    }),
   register: (payload) => apiRequest("/api/auth/register", { method: "POST", body: payload, auth: false }),
   login: (payload) => apiRequest("/api/auth/login", { method: "POST", body: payload, auth: false }),
   logout: () => apiRequest("/api/auth/logout", { method: "POST", auth: true }),
