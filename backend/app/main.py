@@ -118,6 +118,7 @@ def create_app(
     app.state.ws_hub = ws_hub
     app.state.mqtt_bridge = mqtt_bridge
     app.state.lock_state = lock_state
+    app.state.session_factory = db_session_factory
 
     app.add_middleware(
         CORSMiddleware,

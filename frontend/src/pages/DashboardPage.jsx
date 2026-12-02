@@ -121,9 +121,9 @@ export default function DashboardPage() {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         setWsConnected(false);
-        if (!closedByEffect) {
+        if (!closedByEffect && event.code !== 1008) {
           reconnectTimer = setTimeout(connect, 3000);
         }
       };

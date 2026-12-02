@@ -40,9 +40,11 @@ PubSubClient mqttClient(netClient);
 
 static char stm32LineBuf[64];
 static size_t stm32LineLen = 0;
+static bool stm32LineOverflow = false;
 
 static char usbLineBuf[64];
 static size_t usbLineLen = 0;
+static bool usbLineOverflow = false;
 
 static unsigned long lastWifiRetryMs = 0;
 static unsigned long lastMqttRetryMs = 0;
@@ -121,7 +123,13 @@ static void handleWandLine(const char *rawLine, const char *origin)
   Serial.printf("[%s -> MQTT %s] %s (%s)\n", origin, MQTT_TOPIC_EVENTS, line, ok ? "OK" : "FAIL");
 }
 
-static void pollStreamLines(Stream &stream, char *buf, size_t bufSize, size_t &len, const char *origin)
+static void pollStreamLines(
+    Stream &stream,
+    char *buf,
+    size_t bufSize,
+    size_t &len,
+    bool &overflow,
+    const char *origin)
 {
   while (stream.available() > 0)
   {
@@ -132,14 +140,20 @@ static void pollStreamLines(Stream &stream, char *buf, size_t bufSize, size_t &l
     }
     if (ch == '\n' || ch == '\r')
     {
-      if (len > 0)
+      if (overflow)
+      {
+        Serial.printf("[%s] Discarded over-long line (>= %u bytes)\n", origin, (unsigned)bufSize);
+        len = 0;
+        overflow = false;
+      }
+      else if (len > 0)
       {
         buf[len] = '\0';
         handleWandLine(buf, origin);
         len = 0;
       }
     }
-    else
+    else if (!overflow)
     {
       if (len + 1 < bufSize)
       {
@@ -147,8 +161,9 @@ static void pollStreamLines(Stream &stream, char *buf, size_t bufSize, size_t &l
       }
       else
       {
-        /* Line too long: discard until next newline */
+        /* Line reached buffer limit: discard every byte until the next newline */
         len = 0;
+        overflow = true;
       }
     }
   }
@@ -290,8 +305,10 @@ void loop()
   }
 
   /* Read protocol lines from physical STM32 UART */
-  pollStreamLines(STM32Serial, stm32LineBuf, sizeof(stm32LineBuf), stm32LineLen, "STM32");
+  pollStreamLines(
+      STM32Serial, stm32LineBuf, sizeof(stm32LineBuf), stm32LineLen, stm32LineOverflow, "STM32");
 
   /* Also allow standalone testing by typing protocol lines into Arduino Serial Monitor */
-  pollStreamLines(Serial, usbLineBuf, sizeof(usbLineBuf), usbLineLen, "USB");
+  pollStreamLines(
+      Serial, usbLineBuf, sizeof(usbLineBuf), usbLineLen, usbLineOverflow, "USB");
 }

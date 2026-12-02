@@ -28,7 +28,7 @@ def api_client():
         mqtt_enabled=False,
         auto_create_tables=False,
     )
-    app = create_app(settings_override=settings)
+    app = create_app(settings_override=settings, session_factory=TestingSessionLocal)
 
     def _override_get_db():
         db = TestingSessionLocal()
@@ -203,7 +203,16 @@ def test_expired_token_returns_401(api_client):
 def test_mqtt_gesture_events_stream_to_websocket_clients(api_client):
     client, _SessionMaker, app = api_client
 
-    with client.websocket_connect("/ws/events") as ws:
+    client.post(
+        "/api/auth/register",
+        json={"username": "stream_user", "gesture_sequence": [1], "role": "user"},
+    )
+    token_id = client.post(
+        "/api/auth/login",
+        json={"username": "stream_user", "gesture_sequence": [1]},
+    ).json()["token_id"]
+
+    with client.websocket_connect(f"/ws/events?token={token_id}") as ws:
         app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE 7")
         msg_valid = ws.receive_json()
         assert msg_valid["type"] == "gesture"

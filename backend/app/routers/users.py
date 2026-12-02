@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -58,13 +58,15 @@ def update_my_profile(
 
 
 @router.delete("/me", response_model=DeleteAccountResponse)
-def delete_my_account(
+async def delete_my_account(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DeleteAccountResponse:
     deleted_id = current_user.id
     db.delete(current_user)
     db.commit()
+    await request.app.state.ws_hub.close_for_user(deleted_id, code=1008)
     return DeleteAccountResponse(
         detail="Account deleted successfully",
         deleted_user_id=deleted_id,

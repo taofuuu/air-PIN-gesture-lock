@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
@@ -53,14 +53,27 @@ async def remote_unlock(
         user_id=current_user.id,
         event_type="REMOTE_OPEN",
         source="WEB",
-        success=True,
+        success=published,
     )
     db.add(log_entry)
     db.commit()
     db.refresh(log_entry)
 
-    state = tracker.mark_unlocked()
     serialized_log = serialize_unlock_log(log_entry, username=current_user.username)
+
+    if not published:
+        await ws_hub.broadcast(
+            {
+                "type": "unlock_event",
+                **serialized_log.model_dump(mode="json"),
+            }
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="MQTT broker is unreachable; remote unlock command was not sent",
+        )
+
+    state = tracker.mark_unlocked()
 
     await ws_hub.broadcast(
         {
@@ -79,7 +92,7 @@ async def remote_unlock(
 
     return RemoteUnlockResponse(
         detail="Remote unlock command sent",
-        command_published=published,
+        command_published=True,
         device_online=state["device_online"],
         door_state=state["door_state"],
         log=serialized_log,

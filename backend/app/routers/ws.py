@@ -1,14 +1,31 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from app.dependencies import validate_session_token
 from app.services.ws_hub import WebSocketHub
 
 router = APIRouter(tags=["websocket"])
 
 
 @router.websocket("/ws/events")
-async def events_websocket(websocket: WebSocket) -> None:
+async def events_websocket(
+    websocket: WebSocket,
+    token: str | None = Query(default=None),
+) -> None:
+    db = websocket.app.state.session_factory()
+    try:
+        session = validate_session_token(token, db)
+        if session is None:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Invalid, expired, or revoked session token")
+            return
+        token_id = session.token_id
+        user_id = session.user_id
+        role = session.user.role
+    finally:
+        db.close()
+
     ws_hub: WebSocketHub = websocket.app.state.ws_hub
-    await ws_hub.connect(websocket)
+    await ws_hub.connect(websocket, token_id=token_id, user_id=user_id, role=role)
     try:
         while True:
             # Keep the socket open; ignore client keepalive pings/messages.

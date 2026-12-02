@@ -11,7 +11,7 @@ static char g_rx_buf[LINK_RX_BUF_SIZE];
 static size_t g_rx_len = 0;
 static int g_rx_overflow = 0;
 
-#ifdef HAL_UART_MODULE_ENABLED
+#ifdef USE_HAL_DRIVER
 static UART_HandleTypeDef *g_huart = NULL;
 
 static void hal_uart_tx(const uint8_t *data, size_t len)

@@ -17,6 +17,29 @@ def _as_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def validate_session_token(raw_token: str | None, db: Session) -> UserSession | None:
+    """Validate a raw session token_id against PostgreSQL (exists, not revoked, not expired)."""
+    if not raw_token:
+        return None
+    try:
+        token_uuid = uuid.UUID(raw_token.strip())
+    except ValueError:
+        return None
+
+    session = db.get(UserSession, token_uuid)
+    if session is None or session.revoked_at is not None:
+        return None
+
+    now = datetime.now(timezone.utc)
+    if _as_utc(session.expires_at) <= now:
+        return None
+
+    if session.user is None:
+        return None
+
+    return session
+
+
 def get_current_session(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -30,20 +53,8 @@ def get_current_session(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise auth_error
 
-    try:
-        token_uuid = uuid.UUID(credentials.credentials.strip())
-    except ValueError:
-        raise auth_error
-
-    session = db.get(UserSession, token_uuid)
-    if session is None or session.revoked_at is not None:
-        raise auth_error
-
-    now = datetime.now(timezone.utc)
-    if _as_utc(session.expires_at) <= now:
-        raise auth_error
-
-    if session.user is None:
+    session = validate_session_token(credentials.credentials, db)
+    if session is None:
         raise auth_error
 
     return session
