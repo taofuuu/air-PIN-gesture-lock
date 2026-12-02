@@ -113,12 +113,14 @@ ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
 `GESTURE <id>` belongs to the four-stroke lock. Under secret gestures the lock reports
 `MATCH <slot>`, `NO MATCH` or `UNSURE` instead: a no match is a failed attempt and an unsure is not,
 so they stay separate lines. A slot is a small plain int that only the dashboard's database maps to a
-user, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
+user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
 ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
 the four-stroke lock is removed.
 
-Enrolment recordings use neither this link nor interface 5. One is about 2.5 KB and interface 5
-publishes at QoS 0, so they move over HTTPS as the seven-column CSV `ml/collect.py` already writes
+Enrolment recordings cross this wire too, because the IMU is on the STM32 and Wi-Fi is on the ESP32,
+but not as the lines above: a recording is kilobytes, and both ends read 64-byte lines and drop
+unknown ones. They go in a bulk transfer with its own framing and an acknowledgement per recording,
+as the seven-column CSV `ml/collect.py` already writes. The framing is not defined yet
 ([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
@@ -139,8 +141,9 @@ and the backend's QoS 1 subscription cannot change that. Only `wand/status` is r
 every reconnect.
 
 Enrolment recordings do not use MQTT at all. At QoS 0 a dropped recording would never be reported,
-and PubSubClient's packet buffer would have to be raised well past its default to carry 2.5 KB, so
-they move over HTTPS instead
+and PubSubClient's packet buffer would have to be raised well past its default to carry one, so
+between the ESP32 and the backend they move over HTTPS instead. The ESP32 verifies the backend with
+the root CA of the backend's host, which need not be the broker's
 ([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
 
 ## Working rules
