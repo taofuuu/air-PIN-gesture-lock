@@ -50,8 +50,8 @@ export function AuthProvider({ children }) {
     return res.user;
   };
 
-  const register = async (username, password, role) => {
-    return api.register({ username, password, role });
+  const register = async (username, password) => {
+    return api.register({ username, password });
   };
 
   const logout = async () => {

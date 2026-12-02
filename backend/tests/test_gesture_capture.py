@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
+from tests.helpers import force_role
 
 
 def _make_client(ttl_seconds: float = 60.0):
@@ -40,13 +41,10 @@ def _make_client(ttl_seconds: float = 60.0):
 
 
 def _register_and_login(client: TestClient, username: str, password: str, role: str = "user"):
-    assert (
-        client.post(
-            "/api/auth/register",
-            json={"username": username, "password": password, "role": role},
-        ).status_code
-        == 201
-    )
+    reg = client.post("/api/auth/register", json={"username": username, "password": password})
+    assert reg.status_code == 201
+    if reg.json()["role"] != role:
+        force_role(client, username, role)
     login = client.post("/api/auth/login", json={"username": username, "password": password})
     assert login.status_code == 200
     token = login.json()["token_id"]

@@ -54,6 +54,10 @@ class UpdateProfileRequest(BaseModel):
         return self
 
 
+class UpdateUserRoleRequest(BaseModel):
+    role: Literal["user", "admin"]
+
+
 class WandPinStatusResponse(BaseModel):
     configured: bool
     gesture_count: int | None = None

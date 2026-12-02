@@ -46,27 +46,29 @@ def api_client():
     test_engine.dispose()
 
 
-def test_register_user_and_admin_stores_bcrypt_hash_and_hides_password(api_client):
+def test_first_account_is_admin_and_later_registrations_cannot_pick_a_role(api_client):
     client, SessionMaker, _app = api_client
 
     res = client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "MySecretPassword123", "role": "user"},
+        json={"username": "alice", "password": "MySecretPassword123"},
     )
     assert res.status_code == 201
     body = res.json()
     assert body["username"] == "alice"
-    assert body["role"] == "user"
+    # First account in an empty database, so the install has one admin
+    assert body["role"] == "admin"
     assert "password_hash" not in body
     assert "password" not in body
 
+    # A later registration stays a user even when it asks for admin.
     # Long passwords (>72 bytes) also work safely via SHA-256 pre-hashing
     res_admin = client.post(
         "/api/auth/register",
         json={"username": "admin_bob", "password": "A" * 100, "role": "admin"},
     )
     assert res_admin.status_code == 201
-    assert res_admin.json()["role"] == "admin"
+    assert res_admin.json()["role"] == "user"
 
     with SessionMaker() as db:
         stored = db.scalar(select(User).where(User.username == "alice"))
@@ -80,13 +82,13 @@ def test_register_duplicate_username_returns_409(api_client):
 
     first = client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "password123", "role": "user"},
+        json={"username": "alice", "password": "password123"},
     )
     assert first.status_code == 201
 
     dup = client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "otherpassword123", "role": "admin"},
+        json={"username": "alice", "password": "otherpassword123"},
     )
     assert dup.status_code == 409
 
@@ -96,7 +98,7 @@ def test_register_rejects_passwords_shorter_than_8_chars_or_blank(api_client, ba
     client, _SessionMaker, _app = api_client
     res = client.post(
         "/api/auth/register",
-        json={"username": "charlie", "password": bad_password, "role": "user"},
+        json={"username": "charlie", "password": bad_password},
     )
     assert res.status_code == 422
 
@@ -106,7 +108,7 @@ def test_login_and_wrong_password_returns_401(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "correcthorse123", "role": "user"},
+        json={"username": "alice", "password": "correcthorse123"},
     )
 
     bad_pw = client.post(
@@ -138,7 +140,7 @@ def test_logout_revokes_token_immediately_and_blocks_reuse(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "alice", "password": "password123", "role": "user"},
+        json={"username": "alice", "password": "password123"},
     )
     login_res = client.post(
         "/api/auth/login",
@@ -168,7 +170,7 @@ def test_expired_token_returns_401(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "dave", "password": "password123", "role": "user"},
+        json={"username": "dave", "password": "password123"},
     )
     login_res = client.post(
         "/api/auth/login",
@@ -190,7 +192,7 @@ def test_mqtt_gesture_events_stream_to_capture_socket_only(api_client):
 
     client.post(
         "/api/auth/register",
-        json={"username": "stream_user", "password": "password123", "role": "user"},
+        json={"username": "stream_user", "password": "password123"},
     )
     token_id = client.post(
         "/api/auth/login",

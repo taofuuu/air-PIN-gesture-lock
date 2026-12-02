@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
+from tests.helpers import force_role
 
 
 @pytest.fixture()
@@ -46,16 +47,20 @@ def api_client():
 def _register_and_login(client: TestClient, username: str, seq: list[int], role: str = "user"):
     reg = client.post(
         "/api/auth/register",
-        json={"username": username, "password": f"{username}_pass123", "role": role},
+        json={"username": username, "password": f"{username}_pass123"},
     )
     assert reg.status_code == 201
+    body = reg.json()
+    if body["role"] != role:
+        force_role(client, username, role)
+        body["role"] = role
     login = client.post(
         "/api/auth/login",
         json={"username": username, "password": f"{username}_pass123"},
     )
     assert login.status_code == 200
     token = login.json()["token_id"]
-    return reg.json(), {"Authorization": f"Bearer {token}"}, token
+    return body, {"Authorization": f"Bearer {token}"}, token
 
 
 def test_lock_endpoints_require_authentication(api_client):

@@ -39,6 +39,20 @@ def serialize_user_detail(user: User) -> UserDetail:
     )
 
 
+def ensure_other_admin_remains(db: Session, target: User) -> None:
+    """Refuse a change that would leave the install with no admin."""
+    if target.role != "admin":
+        return
+    other_admin = db.scalar(
+        select(User.id).where(User.role == "admin", User.id != target.id).limit(1)
+    )
+    if other_admin is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove the last admin",
+        )
+
+
 @router.get("/me", response_model=UserDetail)
 def get_my_profile(current_user: User = Depends(get_current_user)) -> UserDetail:
     return serialize_user_detail(current_user)
@@ -112,6 +126,7 @@ async def delete_my_account(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DeleteAccountResponse:
+    ensure_other_admin_remains(db, current_user)
     deleted_id = current_user.id
     db.delete(current_user)
     db.commit()

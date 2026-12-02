@@ -32,10 +32,15 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
             detail="Username is already taken",
         )
 
+    # Registering never picks a role, so the first account in an empty database becomes the
+    # admin a fresh install needs. shortcut: two concurrent first registrations can both see an
+    # empty table and both become admin; lock the table here if that ever matters.
+    first_account = db.scalar(select(User.id).limit(1)) is None
+
     user = User(
         username=payload.username,
         password_hash=hash_account_password(payload.password),
-        role=payload.role,
+        role="admin" if first_account else "user",
     )
     db.add(user)
     try:
