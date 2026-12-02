@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,9 @@ def list_all_users(
 
 
 @router.delete("/users/{user_id}", response_model=DeleteAccountResponse)
-def delete_user_by_admin(
+async def delete_user_by_admin(
     user_id: uuid.UUID,
+    request: Request,
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> DeleteAccountResponse:
@@ -35,6 +36,7 @@ def delete_user_by_admin(
         )
     db.delete(target)
     db.commit()
+    await request.app.state.ws_hub.close_for_user(user_id, code=1008)
     return DeleteAccountResponse(
         detail="User deleted successfully",
         deleted_user_id=user_id,

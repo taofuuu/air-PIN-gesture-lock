@@ -1,4 +1,5 @@
 import os
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -54,7 +55,7 @@ def _register_and_login(client: TestClient, username: str, seq: list[int], role:
     )
     assert login.status_code == 200
     token = login.json()["token_id"]
-    return reg.json(), {"Authorization": f"Bearer {token}"}
+    return reg.json(), {"Authorization": f"Bearer {token}"}, token
 
 
 def test_lock_endpoints_require_authentication(api_client):
@@ -64,7 +65,7 @@ def test_lock_endpoints_require_authentication(api_client):
     assert client.post("/api/lock/unlock").status_code == 401
     assert client.get("/api/lock/logs").status_code == 401
 
-    _user, headers = _register_and_login(client, "alice", [1], role="user")
+    _user, headers, _token = _register_and_login(client, "alice", [1], role="user")
     assert client.post("/api/auth/logout", headers=headers).status_code == 200
 
     assert client.get("/api/lock/status", headers=headers).status_code == 401
@@ -74,8 +75,8 @@ def test_lock_endpoints_require_authentication(api_client):
 
 def test_both_user_and_admin_can_remote_unlock_and_publish_open(api_client, monkeypatch):
     client, _SessionMaker, app = api_client
-    _alice, alice_headers = _register_and_login(client, "alice", [0, 1], role="user")
-    _admin, admin_headers = _register_and_login(client, "boss", [2, 3], role="admin")
+    _alice, alice_headers, alice_token = _register_and_login(client, "alice", [0, 1], role="user")
+    _admin, admin_headers, _admin_token = _register_and_login(client, "boss", [2, 3], role="admin")
 
     published_cmds: list[str] = []
 
@@ -85,7 +86,7 @@ def test_both_user_and_admin_can_remote_unlock_and_publish_open(api_client, monk
 
     monkeypatch.setattr(app.state.mqtt_bridge, "publish_command", _fake_publish)
 
-    with client.websocket_connect("/ws/events") as ws:
+    with client.websocket_connect(f"/ws/events?token={alice_token}") as ws:
         res_user = client.post("/api/lock/unlock", headers=alice_headers)
         assert res_user.status_code == 200
         body = res_user.json()
@@ -108,17 +109,59 @@ def test_both_user_and_admin_can_remote_unlock_and_publish_open(api_client, monk
     assert published_cmds == ["OPEN", "OPEN"]
 
 
+def test_remote_unlock_returns_503_and_keeps_door_locked_when_broker_unreachable(api_client, monkeypatch):
+    client, _SessionMaker, app = api_client
+    _alice, alice_headers, alice_token = _register_and_login(client, "alice", [0, 1], role="user")
+
+    monkeypatch.setattr(app.state.mqtt_bridge, "publish_command", lambda _cmd: False)
+
+    with client.websocket_connect(f"/ws/events?token={alice_token}") as ws:
+        res = client.post("/api/lock/unlock", headers=alice_headers)
+        assert res.status_code == 503
+
+        # Only the failed unlock_event log row is broadcast (not an unlocked device_status)
+        msg = ws.receive_json()
+        assert msg["type"] == "unlock_event"
+        assert msg["event_type"] == "REMOTE_OPEN"
+        assert msg["success"] is False
+        assert msg["username"] == "alice"
+
+    status_res = client.get("/api/lock/status", headers=alice_headers)
+    assert status_res.status_code == 200
+    assert status_res.json()["door_state"] == "locked"
+
+    logs = client.get("/api/lock/logs", headers=alice_headers).json()
+    assert len(logs) == 1
+    assert logs[0]["event_type"] == "REMOTE_OPEN"
+    assert logs[0]["success"] is False
+
+
+def test_publish_command_refuses_while_mqtt_disconnected(api_client):
+    _client, _SessionMaker, app = api_client
+    bridge = app.state.mqtt_bridge
+
+    # No client at all
+    assert bridge.publish_command("OPEN") is False
+
+    # Disconnected paho client: must NOT call client.publish() so QoS 1 never queues for later
+    fake_client = MagicMock()
+    fake_client.is_connected.return_value = False
+    bridge._client = fake_client
+
+    assert bridge.publish_command("OPEN") is False
+    fake_client.publish.assert_not_called()
+
+
 def test_mqtt_hardware_status_and_unlock_events_persist_and_broadcast(api_client):
     client, _SessionMaker, app = api_client
-    _admin, admin_headers = _register_and_login(client, "boss", [1, 2], role="admin")
+    _admin, admin_headers, admin_token = _register_and_login(client, "boss", [1, 2], role="admin")
 
-    # Initial status: offline & locked
     initial = client.get("/api/lock/status", headers=admin_headers)
     assert initial.status_code == 200
     assert initial.json()["device_online"] is False
     assert initial.json()["door_state"] == "locked"
 
-    with client.websocket_connect("/ws/events") as ws:
+    with client.websocket_connect(f"/ws/events?token={admin_token}") as ws:
         app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
         ws_online = ws.receive_json()
         assert ws_online["type"] == "device_status"
@@ -133,7 +176,6 @@ def test_mqtt_hardware_status_and_unlock_events_persist_and_broadcast(api_client
         assert isinstance(ws_fail["id"], int)
 
         app.state.mqtt_bridge.handle_incoming_message("wand/events", "UNLOCK OK")
-        # UNLOCK OK triggers both device_status (unlocked) and unlock_event
         received = [ws.receive_json(), ws.receive_json()]
         by_type = {m["type"]: m for m in received}
         assert by_type["device_status"]["door_state"] == "unlocked"
@@ -149,14 +191,16 @@ def test_mqtt_hardware_status_and_unlock_events_persist_and_broadcast(api_client
     assert all(entry["source"] == "HARDWARE" for entry in logs)
 
 
-def test_logs_are_filtered_by_role(api_client):
+def test_logs_are_filtered_by_role(api_client, monkeypatch):
     client, _SessionMaker, app = api_client
-    _alice, alice_headers = _register_and_login(client, "alice", [0], role="user")
-    _bob, bob_headers = _register_and_login(client, "bob", [1], role="user")
-    _admin, admin_headers = _register_and_login(client, "boss", [2], role="admin")
+    monkeypatch.setattr(app.state.mqtt_bridge, "publish_command", lambda _cmd: True)
 
-    client.post("/api/lock/unlock", headers=alice_headers)
-    client.post("/api/lock/unlock", headers=bob_headers)
+    _alice, alice_headers, _t1 = _register_and_login(client, "alice", [0], role="user")
+    _bob, bob_headers, _t2 = _register_and_login(client, "bob", [1], role="user")
+    _admin, admin_headers, _t3 = _register_and_login(client, "boss", [2], role="admin")
+
+    assert client.post("/api/lock/unlock", headers=alice_headers).status_code == 200
+    assert client.post("/api/lock/unlock", headers=bob_headers).status_code == 200
     app.state.mqtt_bridge.handle_incoming_message("wand/events", "UNLOCK OK")
 
     alice_logs = client.get("/api/lock/logs", headers=alice_headers).json()

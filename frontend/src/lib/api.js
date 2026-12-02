@@ -15,8 +15,10 @@ export function setStoredToken(tokenId) {
   }
 }
 
-export function getEventsWsUrl() {
-  return `${WS_BASE_URL}/ws/events`;
+export function getEventsWsUrl(token = getStoredToken()) {
+  const base = `${WS_BASE_URL}/ws/events`;
+  if (!token) return base;
+  return `${base}?token=${encodeURIComponent(token)}`;
 }
 
 export class ApiError extends Error {

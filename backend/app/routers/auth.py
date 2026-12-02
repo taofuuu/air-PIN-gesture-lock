@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -73,13 +73,15 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
 
 
 @router.post("/logout", response_model=LogoutResponse)
-def logout(
+async def logout(
+    request: Request,
     session: UserSession = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> LogoutResponse:
     session.revoked_at = datetime.now(timezone.utc)
     db.add(session)
     db.commit()
+    await request.app.state.ws_hub.close_for_token(session.token_id, code=1008)
     return LogoutResponse(detail="Logged out successfully")
 
 

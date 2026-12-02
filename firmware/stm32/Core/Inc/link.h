@@ -39,7 +39,7 @@ link_cmd_t link_feed_byte(uint8_t byte);
 /* Convenience wrapper to feed a chunk of bytes; returns LINK_CMD_OPEN if seen in the chunk. */
 link_cmd_t link_feed_bytes(const uint8_t *data, size_t len);
 
-#ifdef HAL_UART_MODULE_ENABLED
+#ifdef USE_HAL_DRIVER
 #include "stm32f4xx_hal.h"
 /* Convenience initializer for STM32 HAL: binds transmission to a dedicated UART (e.g. &huart1). */
 void link_init_uart(UART_HandleTypeDef *huart);

@@ -129,7 +129,7 @@ class MqttBridgeService:
                 self._client = None
 
     def publish_command(self, command: str) -> bool:
-        if self._client is None:
+        if self._client is None or not self._client.is_connected():
             return False
         info = self._client.publish(self._settings.mqtt_topic_cmd, payload=command, qos=1)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
