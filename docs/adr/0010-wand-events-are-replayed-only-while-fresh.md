@@ -18,6 +18,10 @@ the bridge does about it.
    is dropped, with a log line saying so.
 3. **Later events queue behind a pending replay**, so the backend sees them in the order the wand
    produced them rather than newest first.
+4. **A refused publish waits 500 ms before the next try.** `publish()` can return false while
+   `connected()` is still true, and `loop()` would otherwise retry thousands of times a second until
+   the event expired. Half a second is far inside the five-second window, so a waiting event still
+   gets several tries.
 
 The five-second window is the whole decision. A replay is a claim about something that happened in
 the past, and nothing on either side of interface 5 carries the time it happened:

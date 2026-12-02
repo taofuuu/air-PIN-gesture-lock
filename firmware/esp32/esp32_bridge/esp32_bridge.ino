@@ -110,13 +110,19 @@ static void flushEventQueue()
     {
       Serial.printf("[replay] Older than %u ms, dropped: %s\n", EVENT_QUEUE_MAX_AGE_MS, line);
     }
+    else if (!event_queue_retry_due(&eventQueue, millis()))
+    {
+      return; /* Still backing off from a refused publish */
+    }
     else if (mqttClient.publish(MQTT_TOPIC_EVENTS, line, false))
     {
       Serial.printf("[replay -> MQTT %s] %s (OK)\n", MQTT_TOPIC_EVENTS, line);
     }
     else
     {
-      return; /* Refused again: leave it queued and retry on the next loop */
+      /* Refused again: leave it queued and wait before the next try */
+      event_queue_note_failure(&eventQueue, millis());
+      return;
     }
 
     event_queue_pop(&eventQueue);
@@ -163,6 +169,7 @@ static void handleWandLine(const char *rawLine, const char *origin)
   if (!ok)
   {
     queueForReplay(line, origin);
+    event_queue_note_failure(&eventQueue, millis());
   }
 }
 

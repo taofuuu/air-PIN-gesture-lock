@@ -17,6 +17,11 @@
  * moment, and a stale GESTURE would land in whatever capture had started since (ADR 0010). */
 #define EVENT_QUEUE_MAX_AGE_MS 5000U
 
+/* After a publish is refused, wait this long before trying again. publish() can return false
+ * while connected() is still true, and loop() would otherwise retry thousands of times a second
+ * until the event expired. Well under the age window, so a waiting event still gets several tries. */
+#define EVENT_QUEUE_RETRY_BACKOFF_MS 500U
+
 typedef struct
 {
   char line[EVENT_QUEUE_LINE_SIZE];
@@ -29,12 +34,16 @@ typedef struct
   EventQueueEntry entries[EVENT_QUEUE_CAPACITY];
   size_t head;
   size_t count;
+  int backing_off;
+  uint32_t failed_at_ms;
 } EventQueue;
 
 static inline void event_queue_init(EventQueue *q)
 {
   q->head = 0;
   q->count = 0;
+  q->backing_off = 0;
+  q->failed_at_ms = 0;
 }
 
 static inline size_t event_queue_count(const EventQueue *q)
@@ -81,6 +90,29 @@ static inline int event_queue_front_expired(const EventQueue *q, uint32_t now_ms
   }
   /* Unsigned subtraction, so a millis() rollover still measures the real elapsed time */
   return (now_ms - q->entries[q->head].queued_at_ms) > EVENT_QUEUE_MAX_AGE_MS;
+}
+
+/* Record a refused publish, so the next attempt waits out EVENT_QUEUE_RETRY_BACKOFF_MS. */
+static inline void event_queue_note_failure(EventQueue *q, uint32_t now_ms)
+{
+  q->backing_off = 1;
+  q->failed_at_ms = now_ms;
+}
+
+/* 1 when a publish may be tried now, 0 while still backing off from a refused one. The backoff
+ * ends itself once it has run, so a later millis() rollover cannot make it bite again. */
+static inline int event_queue_retry_due(EventQueue *q, uint32_t now_ms)
+{
+  if (!q->backing_off)
+  {
+    return 1;
+  }
+  if ((now_ms - q->failed_at_ms) < EVENT_QUEUE_RETRY_BACKOFF_MS)
+  {
+    return 0;
+  }
+  q->backing_off = 0;
+  return 1;
 }
 
 static inline void event_queue_pop(EventQueue *q)
