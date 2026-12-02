@@ -16,8 +16,8 @@ class WandBusyError(Exception):
 @dataclass
 class ActiveCapture:
     token: str
-    owner_token_id: uuid.UUID | None
-    owner_user_id: uuid.UUID | None
+    owner_token_id: uuid.UUID
+    owner_user_id: uuid.UUID
     expires_monotonic: float
     expires_at: datetime
     websocket: WebSocket | None = None
@@ -63,8 +63,8 @@ class GestureCaptureManager:
     async def start_capture(
         self,
         *,
-        owner_token_id: uuid.UUID | None = None,
-        owner_user_id: uuid.UUID | None = None,
+        owner_token_id: uuid.UUID,
+        owner_user_id: uuid.UUID,
     ) -> dict[str, Any]:
         stale_ws: WebSocket | None = None
         async with self._lock:

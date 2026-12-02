@@ -159,3 +159,46 @@ def test_expired_capture_stops_receiving_gestures_and_allows_new_capture():
     finally:
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+def test_logout_and_account_deletion_release_active_capture():
+    app, engine = _make_client(ttl_seconds=60.0)
+    try:
+        with TestClient(app) as client:
+            alice_headers, _alice_token = _register_and_login(client, "alice", "alicepass1", role="user")
+            bob_headers, _bob_token = _register_and_login(client, "bob", "bobpass123", role="user")
+            carol_headers, _carol_token = _register_and_login(client, "carol", "carolpass1", role="user")
+
+            # Alice starts a capture and attaches a WebSocket
+            cap_a = client.post("/api/gesture-capture", headers=alice_headers)
+            assert cap_a.status_code == 201
+            token_a = cap_a.json()["capture_token"]
+
+            with client.websocket_connect(f"/ws/gestures?capture={token_a}") as ws_a:
+                # While Alice holds the wand, Bob gets 409 wand busy
+                assert client.post("/api/gesture-capture", headers=bob_headers).status_code == 409
+
+                # Alice logs out -> her capture stops and her socket closes
+                assert client.post("/api/auth/logout", headers=alice_headers).status_code == 200
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws_a.receive_json()
+                assert exc_info.value.code == 1008
+
+            # Bob can immediately acquire the wand without waiting for TTL
+            cap_b = client.post("/api/gesture-capture", headers=bob_headers)
+            assert cap_b.status_code == 201
+            token_b = cap_b.json()["capture_token"]
+
+            with client.websocket_connect(f"/ws/gestures?capture={token_b}") as ws_b:
+                assert client.post("/api/gesture-capture", headers=carol_headers).status_code == 409
+
+                # Bob deletes his account -> capture stops and Carol can acquire immediately
+                assert client.delete("/api/users/me", headers=bob_headers).status_code == 200
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws_b.receive_json()
+                assert exc_info.value.code == 1008
+
+            assert client.post("/api/gesture-capture", headers=carol_headers).status_code == 201
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()

@@ -4,6 +4,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.users import UserDetail
 from app.services.security import MIN_ACCOUNT_PASSWORD_LENGTH, validate_account_password
 
 
@@ -52,13 +53,13 @@ class LoginResponse(BaseModel):
     token_id: uuid.UUID
     token_type: Literal["bearer"] = "bearer"
     expires_at: datetime
-    user: UserPublic
+    user: UserDetail
 
 
 class SessionInfoResponse(BaseModel):
     token_id: uuid.UUID
     expires_at: datetime
-    user: UserPublic
+    user: UserDetail
 
 
 class LogoutResponse(BaseModel):

@@ -46,9 +46,8 @@ export function AuthProvider({ children }) {
   const login = async (username, password) => {
     const res = await api.login({ username, password });
     setStoredToken(res.token_id);
-    const profile = await api.getMyProfile().catch(() => res.user);
-    setUser(profile);
-    return profile;
+    setUser(res.user);
+    return res.user;
   };
 
   const register = async (username, password, role) => {

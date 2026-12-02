@@ -19,8 +19,8 @@ class UserDetail(BaseModel):
     role: Literal["user", "admin"]
     created_at: datetime
     updated_at: datetime
-    has_wand_pin: bool = False
-    wand_pin_length: int | None = None
+    has_wand_pin: bool
+    wand_pin_length: int | None
 
 
 class UpdateProfileRequest(BaseModel):
@@ -68,6 +68,10 @@ class SetWandPinRequest(BaseModel):
     @classmethod
     def _validate_gestures(cls, value: list[int]) -> list[int]:
         return validate_gesture_sequence(value)
+
+
+class DeleteWandPinRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
 
 
 class DeleteAccountResponse(BaseModel):

@@ -2,13 +2,16 @@ import os
 import uuid
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
 from sqlalchemy.orm import sessionmaker
+from starlette.websockets import WebSocketDisconnect
 
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
-from app.models import UserLockPin
+from app.models import User, UserLockPin
+from app.schemas.users import UserDetail
 
 
 @pytest.fixture()
@@ -191,6 +194,12 @@ def test_user_can_record_update_and_delete_own_wand_gesture_pin(api_client):
     assert me["has_wand_pin"] is True
     assert me["wand_pin_length"] == 4
 
+    # Login response includes accurate wand PIN detail without a second request
+    relogin = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass1"})
+    assert relogin.status_code == 200
+    assert relogin.json()["user"]["has_wand_pin"] is True
+    assert relogin.json()["user"]["wand_pin_length"] == 4
+
     # Updating replaces sequence length
     updated = client.put(
         "/api/users/me/wand-pin",
@@ -200,8 +209,25 @@ def test_user_can_record_update_and_delete_own_wand_gesture_pin(api_client):
     assert updated.status_code == 200
     assert updated.json()["gesture_count"] == 2
 
-    # Deleting wand PIN clears it
-    deleted = client.delete("/api/users/me/wand-pin", headers=headers)
+    # Deleting wand PIN requires current_password
+    assert client.delete("/api/users/me/wand-pin", headers=headers).status_code == 422
+    assert (
+        client.request(
+            "DELETE",
+            "/api/users/me/wand-pin",
+            headers=headers,
+            json={"current_password": "wrongpassword"},
+        ).status_code
+        == 403
+    )
+
+    # Deleting wand PIN with correct password clears it
+    deleted = client.request(
+        "DELETE",
+        "/api/users/me/wand-pin",
+        headers=headers,
+        json={"current_password": "alicepass1"},
+    )
     assert deleted.status_code == 200
     assert deleted.json()["configured"] is False
 
@@ -263,3 +289,47 @@ def test_admin_can_delete_regular_user_other_admin_and_self(api_client):
 
     assert client.delete(f"/api/admin/users/{admin1['id']}", headers=admin1_headers).status_code == 200
     assert client.get("/api/users/me", headers=admin1_headers).status_code == 401
+
+
+def test_changing_password_revokes_other_sessions_and_closes_their_websockets(api_client):
+    client, _SessionMaker, _app = api_client
+    _alice, headers_a = _register_and_login(client, "alice", "alicepass1", role="user")
+
+    login_b = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass1"})
+    assert login_b.status_code == 200
+    token_b = login_b.json()["token_id"]
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # Session B holds both an events WebSocket and an active gesture capture
+    cap_b = client.post("/api/gesture-capture", headers=headers_b)
+    assert cap_b.status_code == 201
+
+    with client.websocket_connect(f"/ws/events?token={token_b}") as ws_b:
+        # Session A changes password
+        res = client.patch(
+            "/api/users/me",
+            headers=headers_a,
+            json={"current_password": "alicepass1", "new_password": "newalicepass99"},
+        )
+        assert res.status_code == 200
+
+        # Session B's WebSocket is closed with 1008
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws_b.receive_json()
+        assert exc_info.value.code == 1008
+
+    # Session A remains valid; Session B is revoked; Session B's capture was released
+    assert client.get("/api/users/me", headers=headers_a).status_code == 200
+    assert client.get("/api/users/me", headers=headers_b).status_code == 401
+    assert client.post("/api/gesture-capture", headers=headers_a).status_code == 201
+
+
+def test_user_detail_requires_explicit_wand_pin_fields(api_client):
+    client, SessionMaker, _app = api_client
+    alice, _headers = _register_and_login(client, "alice", "alicepass1", role="user")
+
+    with SessionMaker() as db:
+        user_row = db.get(User, uuid.UUID(alice["id"]))
+        assert user_row is not None
+        with pytest.raises(ValidationError):
+            UserDetail.model_validate(user_row)

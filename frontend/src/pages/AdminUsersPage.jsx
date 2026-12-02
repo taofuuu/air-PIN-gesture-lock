@@ -164,7 +164,7 @@ export default function AdminUsersPage() {
                             color: item.has_wand_pin ? "var(--success)" : "var(--text-subtle)",
                           }}
                         >
-                          {item.has_wand_pin ? "Configured" : "Not set"}
+                          {item.has_wand_pin ? "Saved (not synced)" : "Not saved"}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs" style={{ color: "var(--text-muted)" }}>

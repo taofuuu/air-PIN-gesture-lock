@@ -3,12 +3,13 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_session
 from app.models import User, UserSession
+from app.routers.users import serialize_user_detail
 from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
@@ -51,7 +52,11 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
-    user = db.scalar(select(User).where(User.username == payload.username))
+    user = db.scalar(
+        select(User)
+        .options(joinedload(User.lock_pin))
+        .where(User.username == payload.username)
+    )
     if user is None or not verify_account_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -68,7 +73,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
     return LoginResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=UserPublic.model_validate(user),
+        user=serialize_user_detail(user),
     )
 
 
@@ -91,5 +96,5 @@ def read_session(session: UserSession = Depends(get_current_session)) -> Session
     return SessionInfoResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=UserPublic.model_validate(session.user),
+        user=serialize_user_detail(session.user),
     )

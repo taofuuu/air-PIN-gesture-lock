@@ -8,16 +8,16 @@ MIN_ACCOUNT_PASSWORD_LENGTH = 8
 
 def validate_account_password(password: str) -> str:
     """Validate a web account password (minimum 8 characters, non-blank)."""
-    if not isinstance(password, str) or len(password) < MIN_ACCOUNT_PASSWORD_LENGTH:
+    if len(password) < MIN_ACCOUNT_PASSWORD_LENGTH:
         raise ValueError(f"Password must be at least {MIN_ACCOUNT_PASSWORD_LENGTH} characters long")
     if not password.strip():
         raise ValueError("Password cannot be whitespace only")
     return password
 
 
-def _password_digest(password: str) -> bytes:
-    """Pre-hash with SHA-256 so arbitrary password lengths work safely with bcrypt."""
-    return hashlib.sha256(password.encode("utf-8")).hexdigest().encode("ascii")
+def _password_digest(secret: str) -> bytes:
+    """Pre-hash with SHA-256 so arbitrary secret lengths work safely with bcrypt."""
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest().encode("ascii")
 
 
 def hash_account_password(password: str) -> str:
@@ -26,7 +26,7 @@ def hash_account_password(password: str) -> str:
 
 
 def verify_account_password(password: str, password_hash: str) -> bool:
-    if not isinstance(password, str) or not password:
+    if not password:
         return False
     return bcrypt.checkpw(_password_digest(password), password_hash.encode("utf-8"))
 
@@ -49,8 +49,7 @@ def validate_gesture_sequence(sequence: Sequence[int]) -> list[int]:
 def _canonical_gesture_digest(sequence: Sequence[int]) -> bytes:
     """Serialize gesture sequence canonically and pre-hash so arbitrary lengths work with bcrypt."""
     validated = validate_gesture_sequence(sequence)
-    canonical = ",".join(str(g) for g in validated)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest().encode("ascii")
+    return _password_digest(",".join(str(g) for g in validated))
 
 
 def hash_gesture_password(sequence: Sequence[int]) -> str:

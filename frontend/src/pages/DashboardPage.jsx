@@ -348,8 +348,8 @@ export default function DashboardPage() {
             }}
           >
             {user?.has_wand_pin
-              ? `Configured (${user.wand_pin_length} ${user.wand_pin_length === 1 ? "gesture" : "gestures"})`
-              : "Not configured yet"}
+              ? `Saved (${user.wand_pin_length} ${user.wand_pin_length === 1 ? "gesture" : "gestures"} · not yet synced to lock)`
+              : "Not saved yet"}
           </span>
         </div>
         <Link to="/profile" className="btn-outline px-3 py-1.5 text-xs">

@@ -104,7 +104,8 @@ export const api = {
 
   getMyWandPin: () => apiRequest("/api/users/me/wand-pin", { auth: true }),
   setMyWandPin: (payload) => apiRequest("/api/users/me/wand-pin", { method: "PUT", body: payload, auth: true }),
-  deleteMyWandPin: () => apiRequest("/api/users/me/wand-pin", { method: "DELETE", auth: true }),
+  deleteMyWandPin: (payload) =>
+    apiRequest("/api/users/me/wand-pin", { method: "DELETE", body: payload, auth: true }),
 
   listAdminUsers: () => apiRequest("/api/admin/users", { auth: true }),
   deleteAdminUser: (userId) => apiRequest(`/api/admin/users/${userId}`, { method: "DELETE", auth: true }),

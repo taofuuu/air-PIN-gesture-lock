@@ -1,15 +1,17 @@
 from datetime import datetime, timezone
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import get_current_user
-from app.models import User, UserLockPin
+from app.dependencies import get_current_session, get_current_user
+from app.models import User, UserLockPin, UserSession
 from app.schemas.users import (
     DeleteAccountResponse,
+    DeleteWandPinRequest,
     SetWandPinRequest,
     UpdateProfileRequest,
     UserDetail,
@@ -43,11 +45,13 @@ def get_my_profile(current_user: User = Depends(get_current_user)) -> UserDetail
 
 
 @router.patch("/me", response_model=UserDetail)
-def update_my_profile(
+async def update_my_profile(
+    request: Request,
     payload: UpdateProfileRequest,
-    current_user: User = Depends(get_current_user),
+    session: UserSession = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> UserDetail:
+    current_user = session.user
     if not verify_account_password(payload.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -63,10 +67,27 @@ def update_my_profile(
             )
         current_user.username = payload.new_username
 
+    revoked_token_ids: list[uuid.UUID] = []
+    now = datetime.now(timezone.utc)
     if payload.new_password is not None:
         current_user.password_hash = hash_account_password(payload.new_password)
+        revoked_token_ids = list(
+            db.scalars(
+                select(UserSession.token_id).where(
+                    UserSession.user_id == current_user.id,
+                    UserSession.token_id != session.token_id,
+                    UserSession.revoked_at.is_(None),
+                )
+            )
+        )
+        if revoked_token_ids:
+            db.execute(
+                update(UserSession)
+                .where(UserSession.token_id.in_(revoked_token_ids))
+                .values(revoked_at=now)
+            )
 
-    current_user.updated_at = datetime.now(timezone.utc)
+    current_user.updated_at = now
     db.add(current_user)
     try:
         db.commit()
@@ -76,6 +97,11 @@ def update_my_profile(
             status_code=status.HTTP_409_CONFLICT,
             detail="Username is already taken",
         )
+
+    for revoked_tid in revoked_token_ids:
+        await request.app.state.ws_hub.close_for_token(revoked_tid, code=1008)
+        await request.app.state.gesture_capture.stop_for_token(revoked_tid)
+
     db.refresh(current_user)
     return serialize_user_detail(current_user)
 
@@ -121,7 +147,6 @@ def set_my_wand_pin(
             detail="Current password is incorrect",
         )
 
-    now = datetime.now(timezone.utc)
     pin_hash = hash_gesture_password(payload.gesture_sequence)
     gesture_count = len(payload.gesture_sequence)
 
@@ -136,7 +161,6 @@ def set_my_wand_pin(
     else:
         existing.pin_hash = pin_hash
         existing.gesture_count = gesture_count
-        existing.updated_at = now
         lock_pin = existing
 
     db.commit()
@@ -150,9 +174,16 @@ def set_my_wand_pin(
 
 @router.delete("/me/wand-pin", response_model=WandPinStatusResponse)
 def delete_my_wand_pin(
+    payload: DeleteWandPinRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WandPinStatusResponse:
+    if not verify_account_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Current password is incorrect",
+        )
+
     existing = db.get(UserLockPin, current_user.id)
     if existing is not None:
         db.delete(existing)
