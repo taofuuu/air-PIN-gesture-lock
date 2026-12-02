@@ -194,7 +194,12 @@ int main(void)
       link_open_requested = 0;
       printf("REMOTE OPEN\r\n");
       if (relay_open(HAL_GetTick()))
+      {
         printf("UNLOCK\r\n");
+        link_send_unlock_ok();
+      }
+      else
+        link_send_unlock_fail();
     }
 
     int unlocked = relay_update(HAL_GetTick());
