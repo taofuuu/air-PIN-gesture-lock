@@ -43,8 +43,7 @@ air-PIN-gesture-lock/
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
 │   │           └── tool_*.c  bench firmware, one per build configuration (tool.h)
 │   └── esp32/                ESP32 UART <-> MQTT bridge                  ESP32
-│       ├── esp32_bridge/     Arduino IDE sketch and config template      ESP32
-│       └── test/             PC unit test (event replay queue)
+│       └── esp32_bridge/     Arduino IDE sketch and config template      ESP32
 ├── backend/                  FastAPI API, WebSocket hub and PostgreSQL   ESP32
 │   ├── app/                  routers, models, schemas, MQTT/WS services  ESP32
 │   └── tests/                pytest suite (cd backend && pytest)         ESP32
@@ -135,11 +134,7 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 
 `wand/cmd` and the `offline` last will are QoS 1. `wand/events` and the `online` status are QoS 0,
 because PubSubClient on the ESP32 can only publish at QoS 0, so an event can be lost on a bad link
-and the backend's QoS 1 subscription cannot change that. An event the publish refuses waits in a
-short queue on the ESP32 and is resent when the broker returns, but only while it is a few seconds
-old, so a brief blip is recovered and a longer outage still loses its events. The unlock log is
-therefore a record of what reached the backend, not of what the door did
-([ADR 0010](docs/adr/0010-wand-events-are-replayed-only-while-fresh.md)). Only `wand/status` is retained;
+and the backend's QoS 1 subscription cannot change that. Only `wand/status` is retained;
 `wand/events` and `wand/cmd` must not be retained, or a stored `OPEN` would unlock the door on
 every reconnect.
 
@@ -161,7 +156,7 @@ they move over HTTPS instead
   `/* USER CODE END */`; regenerating wipes everything else.
 - Test without the others:
   - ML: train and evaluate on the PC from `ml/data/`.
-  - Firmware logic: `firmware/*/test/*.c` run on a PC with gcc; the command is at the top
+  - Firmware logic: `firmware/stm32/test/*.c` run on a PC with gcc; the command is at the top
     of each file.
   - PIN mapping: feed `pin_add()` fake gesture ids.
   - Backend: `cd backend && pytest` runs the API, WebSocket, auth, and MQTT handler suite on a PC.

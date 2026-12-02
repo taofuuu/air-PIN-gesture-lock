@@ -62,7 +62,3 @@ frontend/dist/
 *.db
 
 
-
-# ---- PC test binaries (firmware/*/test) ----
-firmware/*/test/*.exe
-firmware/*/*.exe
