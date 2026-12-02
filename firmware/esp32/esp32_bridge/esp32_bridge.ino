@@ -269,6 +269,14 @@ static void ensureMqttConnected()
   {
     Serial.printf("[MQTT] Failed (rc=%d), retrying in %lu ms\n",
                   mqttClient.state(), RETRY_INTERVAL_MS);
+#if MQTT_USE_TLS
+    char tlsErr[128];
+    int tlsCode = netClient.lastError(tlsErr, sizeof(tlsErr));
+    if (tlsCode != 0)
+    {
+      Serial.printf("[MQTT] TLS verification error (%d): %s\n", tlsCode, tlsErr);
+    }
+#endif
   }
 }
 
@@ -283,8 +291,8 @@ void setup()
                 STM32_UART_TX_PIN, STM32_UART_RX_PIN, STM32_UART_BAUD);
 
 #if MQTT_USE_TLS
-  /* Lab prototype convenience for EMQX/HiveMQ TLS on port 8883 without pinning a root CA */
-  netClient.setInsecure();
+  /* Verify the MQTT broker's TLS certificate against the configured root CA */
+  netClient.setCACert(MQTT_CA_CERT);
 #endif
 
   mqttClient.setServer(MQTT_HOST, MQTT_PORT);
