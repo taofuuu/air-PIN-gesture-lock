@@ -3,8 +3,10 @@ import { Link, useNavigate } from "react-router-dom";
 import { AlertCircle, Loader2, Shield, User } from "lucide-react";
 
 import AuthShell from "../components/AuthShell";
-import GesturePasswordInput from "../components/GesturePasswordInput";
+import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
+
+const MIN_PASSWORD_LENGTH = 8;
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -12,11 +14,19 @@ export default function RegisterPage() {
 
   const [username, setUsername] = useState("");
   const [role, setRole] = useState("user");
-  const [gestureSequence, setGestureSequence] = useState([]);
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const canSubmit = username.trim().length > 0 && gestureSequence.length >= 1 && !submitting;
+  const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
+  const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword;
+
+  const canSubmit =
+    username.trim().length > 0 &&
+    password.length >= MIN_PASSWORD_LENGTH &&
+    password === confirmPassword &&
+    !submitting;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -24,12 +34,13 @@ export default function RegisterPage() {
     setError("");
     setSubmitting(true);
     try {
-      await register(username.trim(), gestureSequence, role);
+      await register(username.trim(), password, role);
       navigate("/login", {
         replace: true,
         state: {
           username: username.trim(),
-          registeredMessage: "Account created. Sign in using your username and gesture password.",
+          registeredMessage:
+            "Account created. Sign in and record your wand gesture PIN under Profile.",
         },
       });
     } catch (err) {
@@ -42,7 +53,7 @@ export default function RegisterPage() {
   return (
     <AuthShell
       title="Create an account"
-      subtitle="Register a unique username and record your secret gesture password via IoT wand."
+      subtitle="Register with a unique username and account password (min. 8 characters). You can record your wand gesture PIN after signing in."
       footer={
         <>
           Already registered?{" "}
@@ -83,7 +94,7 @@ export default function RegisterPage() {
           <span className="block text-sm font-medium">Account Role</span>
           <div className="grid grid-cols-2 gap-2">
             {[
-              { id: "user", label: "User", desc: "Unlock & own logs", icon: User },
+              { id: "user", label: "User", desc: "Wand PIN, unlock & own logs", icon: User },
               { id: "admin", label: "Admin", desc: "Manage users & all logs", icon: Shield },
             ].map(({ id, label, desc, icon: Icon }) => {
               const selected = role === id;
@@ -117,12 +128,30 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <GesturePasswordInput
-          label="Gesture Password"
-          helperText="Any length (1+ gestures). Stored securely as a salted bcrypt hash — never visible to admins."
-          value={gestureSequence}
-          onChange={setGestureSequence}
+        <PasswordInput
+          id="reg-password"
+          label="Account Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="At least 8 characters"
+          autoComplete="new-password"
           disabled={submitting}
+          helperText={
+            passwordTooShort
+              ? `Must be at least ${MIN_PASSWORD_LENGTH} characters (${password.length}/${MIN_PASSWORD_LENGTH}).`
+              : "Stored as a salted bcrypt hash — never visible to admins."
+          }
+        />
+
+        <PasswordInput
+          id="reg-confirm-password"
+          label="Confirm Account Password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          placeholder="Re-enter your account password"
+          autoComplete="new-password"
+          disabled={submitting}
+          helperText={passwordsMismatch ? "Passwords do not match." : ""}
         />
 
         <button

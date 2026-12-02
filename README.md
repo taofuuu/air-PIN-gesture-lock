@@ -58,3 +58,13 @@ the on-board ST-LINK.
 
 Each configuration builds into its own folder (`Debug/`, `Collect/`, ...), so the debug launch
 must point at that folder's `.elf`.
+
+## Web dashboard
+
+The FastAPI backend (`backend/`) and React frontend (`frontend/`) run alongside PostgreSQL (or
+Supabase) and an MQTT broker (`docker-compose.yml`).
+
+> **Upgrade note (web password split):** Signing in uses a typed web password (min 8 chars) stored
+> in `users.password_hash`, separate from `user_lock_pins`. Accounts created before this change
+> stored gesture hashes and cannot sign in — wipe the `users` table (or run `docker compose down -v`
+> for local Postgres) and re-register accounts when deploying this update.

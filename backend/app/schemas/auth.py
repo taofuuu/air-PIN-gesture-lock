@@ -4,7 +4,8 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.services.security import validate_gesture_sequence
+from app.schemas.users import UserDetail
+from app.services.security import MIN_ACCOUNT_PASSWORD_LENGTH, validate_account_password
 
 
 class UserPublic(BaseModel):
@@ -18,7 +19,7 @@ class UserPublic(BaseModel):
 
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
-    gesture_sequence: list[int]
+    password: str = Field(..., min_length=MIN_ACCOUNT_PASSWORD_LENGTH, max_length=256)
     role: Literal["user", "admin"] = "user"
 
     @field_validator("username")
@@ -29,15 +30,15 @@ class RegisterRequest(BaseModel):
             raise ValueError("Username cannot be blank")
         return cleaned
 
-    @field_validator("gesture_sequence")
+    @field_validator("password")
     @classmethod
-    def _validate_gestures(cls, value: list[int]) -> list[int]:
-        return validate_gesture_sequence(value)
+    def _validate_password(cls, value: str) -> str:
+        return validate_account_password(value)
 
 
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
-    gesture_sequence: list[int]
+    password: str = Field(..., min_length=1, max_length=256)
 
     @field_validator("username")
     @classmethod
@@ -47,23 +48,18 @@ class LoginRequest(BaseModel):
             raise ValueError("Username cannot be blank")
         return cleaned
 
-    @field_validator("gesture_sequence")
-    @classmethod
-    def _validate_gestures(cls, value: list[int]) -> list[int]:
-        return validate_gesture_sequence(value)
-
 
 class LoginResponse(BaseModel):
     token_id: uuid.UUID
     token_type: Literal["bearer"] = "bearer"
     expires_at: datetime
-    user: UserPublic
+    user: UserDetail
 
 
 class SessionInfoResponse(BaseModel):
     token_id: uuid.UUID
     expires_at: datetime
-    user: UserPublic
+    user: UserDetail
 
 
 class LogoutResponse(BaseModel):

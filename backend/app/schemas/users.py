@@ -4,7 +4,11 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.services.security import validate_gesture_sequence
+from app.services.security import (
+    MIN_ACCOUNT_PASSWORD_LENGTH,
+    validate_account_password,
+    validate_gesture_sequence,
+)
 
 
 class UserDetail(BaseModel):
@@ -15,17 +19,16 @@ class UserDetail(BaseModel):
     role: Literal["user", "admin"]
     created_at: datetime
     updated_at: datetime
+    has_wand_pin: bool
+    wand_pin_length: int | None
 
 
 class UpdateProfileRequest(BaseModel):
-    current_gesture_sequence: list[int]
+    current_password: str = Field(..., min_length=1, max_length=256)
     new_username: str | None = Field(default=None, min_length=1, max_length=64)
-    new_gesture_sequence: list[int] | None = None
-
-    @field_validator("current_gesture_sequence")
-    @classmethod
-    def _validate_current_gestures(cls, value: list[int]) -> list[int]:
-        return validate_gesture_sequence(value)
+    new_password: str | None = Field(
+        default=None, min_length=MIN_ACCOUNT_PASSWORD_LENGTH, max_length=256
+    )
 
     @field_validator("new_username")
     @classmethod
@@ -37,18 +40,38 @@ class UpdateProfileRequest(BaseModel):
             raise ValueError("Username cannot be blank")
         return cleaned
 
-    @field_validator("new_gesture_sequence")
+    @field_validator("new_password")
     @classmethod
-    def _validate_new_gestures(cls, value: list[int] | None) -> list[int] | None:
+    def _validate_new_password(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return validate_gesture_sequence(value)
+        return validate_account_password(value)
 
     @model_validator(mode="after")
     def _require_at_least_one_change(self) -> "UpdateProfileRequest":
-        if self.new_username is None and self.new_gesture_sequence is None:
-            raise ValueError("Provide new_username and/or new_gesture_sequence to update")
+        if self.new_username is None and self.new_password is None:
+            raise ValueError("Provide new_username and/or new_password to update")
         return self
+
+
+class WandPinStatusResponse(BaseModel):
+    configured: bool
+    gesture_count: int | None = None
+    updated_at: datetime | None = None
+
+
+class SetWandPinRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    gesture_sequence: list[int]
+
+    @field_validator("gesture_sequence")
+    @classmethod
+    def _validate_gestures(cls, value: list[int]) -> list[int]:
+        return validate_gesture_sequence(value)
+
+
+class DeleteWandPinRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
 
 
 class DeleteAccountResponse(BaseModel):

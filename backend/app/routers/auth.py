@@ -3,12 +3,13 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_session
 from app.models import User, UserSession
+from app.routers.users import serialize_user_detail
 from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
@@ -17,7 +18,7 @@ from app.schemas.auth import (
     SessionInfoResponse,
     UserPublic,
 )
-from app.services.security import hash_gesture_password, verify_gesture_password
+from app.services.security import hash_account_password, verify_account_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -33,7 +34,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 
     user = User(
         username=payload.username,
-        password_hash=hash_gesture_password(payload.gesture_sequence),
+        password_hash=hash_account_password(payload.password),
         role=payload.role,
     )
     db.add(user)
@@ -51,11 +52,15 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
-    user = db.scalar(select(User).where(User.username == payload.username))
-    if user is None or not verify_gesture_password(payload.gesture_sequence, user.password_hash):
+    user = db.scalar(
+        select(User)
+        .options(joinedload(User.lock_pin))
+        .where(User.username == payload.username)
+    )
+    if user is None or not verify_account_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or gesture password",
+            detail="Invalid username or password",
         )
 
     settings = get_settings()
@@ -68,7 +73,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
     return LoginResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=UserPublic.model_validate(user),
+        user=serialize_user_detail(user),
     )
 
 
@@ -82,6 +87,7 @@ async def logout(
     db.add(session)
     db.commit()
     await request.app.state.ws_hub.close_for_token(session.token_id, code=1008)
+    await request.app.state.gesture_capture.stop_for_token(session.token_id)
     return LogoutResponse(detail="Logged out successfully")
 
 
@@ -90,5 +96,5 @@ def read_session(session: UserSession = Depends(get_current_session)) -> Session
     return SessionInfoResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=UserPublic.model_validate(session.user),
+        user=serialize_user_detail(session.user),
     )

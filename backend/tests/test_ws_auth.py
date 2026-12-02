@@ -49,12 +49,12 @@ def api_client():
 def _register_and_login(client: TestClient, username: str, seq: list[int], role: str = "user"):
     reg = client.post(
         "/api/auth/register",
-        json={"username": username, "gesture_sequence": seq, "role": role},
+        json={"username": username, "password": f"{username}_pass123", "role": role},
     )
     assert reg.status_code == 201
     login = client.post(
         "/api/auth/login",
-        json={"username": username, "gesture_sequence": seq},
+        json={"username": username, "password": f"{username}_pass123"},
     )
     assert login.status_code == 200
     token = login.json()["token_id"]

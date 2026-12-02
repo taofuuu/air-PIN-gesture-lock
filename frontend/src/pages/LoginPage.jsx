@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 
 import AuthShell from "../components/AuthShell";
-import GesturePasswordInput from "../components/GesturePasswordInput";
+import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
 
 export default function LoginPage() {
@@ -13,11 +13,11 @@ export default function LoginPage() {
   const registeredMessage = location.state?.registeredMessage || "";
 
   const [username, setUsername] = useState(location.state?.username || "");
-  const [gestureSequence, setGestureSequence] = useState([]);
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const canSubmit = username.trim().length > 0 && gestureSequence.length >= 1 && !submitting;
+  const canSubmit = username.trim().length > 0 && password.length > 0 && !submitting;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -25,7 +25,7 @@ export default function LoginPage() {
     setError("");
     setSubmitting(true);
     try {
-      await login(username.trim(), gestureSequence);
+      await login(username.trim(), password);
       navigate("/", { replace: true });
     } catch (err) {
       setError(err.message || "Sign in failed");
@@ -37,7 +37,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Sign in to AirPIN"
-      subtitle="Enter your username and draw your gesture password with the wand."
+      subtitle="Sign in with your account credentials to manage your wand gesture PIN and control the lock."
       footer={
         <>
           Don&apos;t have an account?{" "}
@@ -84,11 +84,13 @@ export default function LoginPage() {
           />
         </div>
 
-        <GesturePasswordInput
-          label="Gesture Password"
-          helperText="Click Start Gesture Input, perform your gestures on the wand, then click Sign In."
-          value={gestureSequence}
-          onChange={setGestureSequence}
+        <PasswordInput
+          id="login-password"
+          label="Account Password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Enter your account password"
+          autoComplete="current-password"
           disabled={submitting}
         />
 

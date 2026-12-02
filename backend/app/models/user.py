@@ -26,3 +26,10 @@ class User(Base):
 
     sessions = relationship("UserSession", back_populates="user", cascade="all, delete-orphan", passive_deletes=True)
     unlock_logs = relationship("UnlockLog", back_populates="user", passive_deletes=True)
+    lock_pin = relationship(
+        "UserLockPin",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
