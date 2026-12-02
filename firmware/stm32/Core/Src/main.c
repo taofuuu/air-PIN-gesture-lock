@@ -25,6 +25,7 @@
 #include "button.h"
 #include "gesture.h"
 #include "imu.h"
+#include "link.h"
 #include "relay.h"
 #include "tool.h"
 /* USER CODE END Includes */
@@ -53,6 +54,7 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
+UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
@@ -60,6 +62,8 @@ static imu_sample_t recording[GESTURE_MODEL_SAMPLES];  // one button hold
 static size_t recorded;
 static int results[RESULT_SLOTS];  // gesture IDs, -1 = unsure
 static int result_count;
+static uint8_t link_rx_byte;
+static volatile uint8_t link_open_requested;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -67,6 +71,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -99,12 +104,16 @@ static void finish_gesture(void)
   int g = gesture_classify(recording, recorded);
   results[result_count++] = g;
   send_results();
+  link_send_gesture(g);
   if (result_count == RESULT_SLOTS)
     result_count = 0;
 #if UNLOCK_ON_ANY_GESTURE
   // -1 is unsure and never opens (ADR 0002)
   if (g >= 0 && relay_open(HAL_GetTick()))
+  {
     printf("UNLOCK\r\n");
+    link_send_unlock_ok();
+  }
 #endif
 }
 /* USER CODE END 0 */
@@ -142,11 +151,14 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   MX_I2C1_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   printf("WHO_AM_I = 0x%02X\r\n", imu_init());
 #ifdef TOOL
   tool_run();  // a bench firmware replaces the lock's loop, see tool.h; never returns
 #endif
+  link_init_uart(&huart1);
+  HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
   next_sample = HAL_GetTick();
   send_results();  // empty list: shows the board is up and ready
   /* USER CODE END 2 */
@@ -175,6 +187,14 @@ int main(void)
       break;
     case BUTTON_NONE:
       break;
+    }
+
+    if (link_open_requested)
+    {
+      link_open_requested = 0;
+      printf("REMOTE OPEN\r\n");
+      if (relay_open(HAL_GetTick()))
+        printf("UNLOCK\r\n");
     }
 
     int unlocked = relay_update(HAL_GetTick());
@@ -286,6 +306,37 @@ static void MX_I2C1_Init(void)
 }
 
 /**
+  * @brief USART1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART1_UART_Init(void)
+{
+  /* USER CODE BEGIN USART1_Init 0 */
+
+  /* USER CODE END USART1_Init 0 */
+
+  /* USER CODE BEGIN USART1_Init 1 */
+
+  /* USER CODE END USART1_Init 1 */
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART1_Init 2 */
+
+  /* USER CODE END USART1_Init 2 */
+}
+
+/**
   * @brief USART2 Initialization Function
   * @param None
   * @retval None
@@ -364,7 +415,24 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART1)
+  {
+    if (link_feed_byte(link_rx_byte) == LINK_CMD_OPEN)
+      link_open_requested = 1;
+    HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
+  }
+}
 
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART1)
+  {
+    link_rx_reset();
+    HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
+  }
+}
 /* USER CODE END 4 */
 
 /**
