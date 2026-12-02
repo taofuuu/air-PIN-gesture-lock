@@ -120,8 +120,11 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 | `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
 
-All three topics use QoS 1. Only `wand/status` is retained; `wand/events` and `wand/cmd` must not be
-retained, or a stored `OPEN` would unlock the door on every reconnect.
+`wand/cmd` and the `offline` last will are QoS 1. `wand/events` and the `online` status are QoS 0,
+because PubSubClient on the ESP32 can only publish at QoS 0, so an event can be lost on a bad link
+and the backend's QoS 1 subscription cannot change that. Only `wand/status` is retained;
+`wand/events` and `wand/cmd` must not be retained, or a stored `OPEN` would unlock the door on
+every reconnect.
 
 ## Working rules
 
