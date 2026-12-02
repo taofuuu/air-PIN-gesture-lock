@@ -330,7 +330,12 @@ def test_admin_can_change_another_users_role_and_regular_user_is_forbidden(api_c
         assert demoted.json()["role"] == "user"
         with pytest.raises(WebSocketDisconnect) as exc_info:
             ws_alice.receive_json()
-        assert exc_info.value.code == 1008
+        assert exc_info.value.code == 1001
+
+    # The token outlives the close, so the dashboard reconnects under the new role
+    with client.websocket_connect(f"/ws/events?token={alice_token}") as ws_reconnected:
+        _app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
+        assert ws_reconnected.receive_json()["type"] == "device_status"
 
     # The session stays valid, but it is no longer an admin's
     assert client.get("/api/users/me", headers=user_headers).status_code == 200

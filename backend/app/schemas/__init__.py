@@ -12,6 +12,7 @@ from app.schemas.users import (
     DeleteWandPinRequest,
     SetWandPinRequest,
     UpdateProfileRequest,
+    UpdateUserRoleRequest,
     UserDetail,
     WandPinStatusResponse,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "SetWandPinRequest",
     "UnlockLogPublic",
     "UpdateProfileRequest",
+    "UpdateUserRoleRequest",
     "UserDetail",
     "UserPublic",
     "WandPinStatusResponse",

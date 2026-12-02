@@ -50,8 +50,9 @@ async def update_user_role(
     db.commit()
     db.refresh(target)
     # An open events socket keeps the role it connected with, so end them and let the client
-    # reconnect under the new one.
-    await request.app.state.ws_hub.close_for_user(user_id, code=1008)
+    # reconnect under the new one. Not 1008: the dashboard reads that code as a session that is
+    # gone and stops reconnecting.
+    await request.app.state.ws_hub.close_for_user(user_id, code=1001)
     return serialize_user_detail(target)
 
 
