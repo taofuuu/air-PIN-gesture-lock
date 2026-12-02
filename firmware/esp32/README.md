@@ -12,12 +12,16 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
 3. Install MQTT library:
    - Open **Tools → Manage Libraries**, search **`PubSubClient`** (by Nick O'Leary), and click **Install**.
 
-## 2. Configure Wi-Fi & EMQX Cloud
+## 2. Configure Wi-Fi, EMQX Cloud & Broker CA Certificate
 
 1. Copy `esp32_bridge/config.example.h` to `esp32_bridge/config.h` (`config.h` is gitignored).
 2. Fill in:
-   - `WIFI_SSID` / `WIFI_PASSWORD` — **use a 2.4 GHz mobile hotspot** (avoid university WPA2-Enterprise `eduroam`).
+   - `WIFI_SSID` / `WIFI_PASSWORD` — **use a 2.4 GHz mobile hotspot** (on iPhone, enable **Maximize Compatibility**; avoid university WPA2-Enterprise `eduroam`).
    - `MQTT_HOST`, `MQTT_PORT` (`8883`), `MQTT_USERNAME`, `MQTT_PASSWORD` — use the exact same EMQX Cloud credentials as `backend/.env`.
+3. Verify `MQTT_CA_CERT`:
+   - `config.example.h` ships with the **DigiCert Global Root G2** CA certificate used by EMQX Cloud Serverless.
+   - To download the latest CA certificate directly from EMQX Cloud: open **EMQX Cloud Console → EMQX Brokers → `<your broker>` → Overview** and click the download icon next to **CA Certificate** (`emqxsl-ca.crt`), then paste the PEM contents into `MQTT_CA_CERT` in `config.h`.
+   - The sketch calls `netClient.setCACert(MQTT_CA_CERT)` so connections to a broker with an untrusted certificate are rejected and logged with `[MQTT] TLS verification error (...)`.
 
 ## 3. Flash to ESP32-S3
 
