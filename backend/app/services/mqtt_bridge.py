@@ -203,7 +203,8 @@ class MqttBridgeService:
                         self._gesture_capture.deliver_gesture(event),
                         self._loop,
                     )
-            else:
+            # match and unsure only feed _pair_match; broadcast, they would tell every user when each slot is at the door
+            elif event.get("type") not in ("match", "unsure"):
                 asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
 
