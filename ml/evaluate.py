@@ -31,6 +31,12 @@ from lock import (COMMON_SHAPE, DEG_PER_COUNT, GRAVITY_SAMPLES, JUNK_TRY, MISMAT
 
 JOINED_CLASSES = 1000  # tries at a distinct sequence of short gestures; repeats are dropped
 JOINED_EACH = 5        # joined gestures per sequence
+# Runs of short types that, joined, draw another short type: no sequence holds one, as CosFace would push
+# apart two classes of one shape. Measured on 2026-12-03, each run joined from recordings came out nearest
+# (DTW) the type after it of all 22; right then up did not (nearer right than the up_right diagonal).
+DRAWS_ANOTHER = {("up", "down"): "up_down", ("down_right", "up"): "v", ("v", "up"): "check",
+                 ("v", "right"): "check", ("up", "down_right", "up"): "n", ("right", "down_left", "right"): "z",
+                 ("right", "up", "left", "down"): "square_ccw", ("up_right", "down", "left"): "triangle_cw"}
 FIRST = tuple(range(TRIES))  # a long gesture's first recordings, its tries unless the lock asks for one again
 SAME_TRY_FAILS = 3  # ADR 0004: then the tries so far are thrown away; here the user gives up
 GENUINE = "genuine"
@@ -110,8 +116,14 @@ def shapes_and_joined(train, seed):
         sequence = [rng.choice(types)]
         for _ in range(rng.randint(1, 3)):  # never the same type twice running: that is one longer stroke
             sequence.append(rng.choice([t for t in types if t != sequence[-1]]))
-        sequences.add(tuple(sequence))
+        if not draws_another(sequence):
+            sequences.add(tuple(sequence))
     return shapes, [tuple(rng.choice(shapes[t]) for t in s) for s in sorted(sequences) for _ in range(JOINED_EACH)]
+
+
+def draws_another(sequence):
+    """Whether a sequence of short types holds a run that draws another short type."""
+    return any(tuple(sequence[i:i + len(run)]) == run for run in DRAWS_ANOTHER for i in range(len(sequence)))
 
 
 def everyone(recordings, seed=0):

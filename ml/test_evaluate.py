@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from dataset import Recording
-from evaluate import COMMON, JUNK, OTHERS, enrol_with_redos, everyone, header, join, rounds, verdict
+from evaluate import COMMON, JUNK, OTHERS, draws_another, enrol_with_redos, everyone, header, join, rounds, verdict
 from lock import COMMON_SHAPE, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, Refusal, tip_path
 from test_lock import UP, drawn, then
 
@@ -66,6 +66,13 @@ class Split(unittest.TestCase):
         self.assertTrue(final.joined)
         for parts in final.joined:
             self.assertTrue({p.gesture for p in parts} <= set(SHORT))
+
+    def test_no_joined_gesture_runs_short_types_that_draw_another_one(self):
+        self.assertTrue(draws_another(("circle_cw", "up", "down")))
+        self.assertFalse(draws_another(("down", "up")))
+        joined = [tuple(p.gesture for p in parts) for parts in everyone(recordings()).joined]
+        self.assertTrue(joined)
+        self.assertFalse([s for s in joined if draws_another(s)])  # up then down, among 4 types, is near certain
 
     def test_a_long_gesture_with_too_few_recordings_to_enrol_is_not_a_user(self):
         with redirect_stdout(io.StringIO()) as out:
