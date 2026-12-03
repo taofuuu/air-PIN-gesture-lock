@@ -1,5 +1,5 @@
 ---
-Status: proposed
+Status: accepted
 ---
 
 # The lock signs in to the backend with one random token compiled into the ESP32

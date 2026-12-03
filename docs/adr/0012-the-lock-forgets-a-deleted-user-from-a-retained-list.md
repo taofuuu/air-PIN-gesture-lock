@@ -1,5 +1,5 @@
 ---
-Status: proposed
+Status: accepted
 ---
 
 # The lock forgets a deleted user from a retained list of retired slots
