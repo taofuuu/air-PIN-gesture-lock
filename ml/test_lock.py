@@ -34,6 +34,15 @@ def drawn(corners, seconds, size=1.0, rushed=False):
     return samples.round().astype(np.int16)
 
 
+def moving(samples, push=0.5):
+    """Samples of a press made with the wand already speeding up: on top of gravity, the accelerometer
+    shows push g across the wand over the first 5 samples, and the pull that stops it over the last 5."""
+    out = samples.astype(float)
+    out[:5, 1:3] += push * 8192
+    out[-5:, 1:3] -= push * 8192
+    return out.round().astype(np.int16)
+
+
 def held_still():
     """Raw samples of a 1 s press with the wand held still: the gyro shows only a little drift."""
     samples = np.zeros((RATE_HZ, 6))
@@ -102,6 +111,11 @@ class ReadSecretGestures:
         for degrees in (-60, 30, 90):
             for performance in PERFORMANCES:
                 self.assertEqual(lock.read(rolled(drawn(SECRET, **performance), degrees)), "toa", degrees)
+
+    def test_pressing_while_the_wand_already_moves_doesnt_matter(self):
+        lock = self.enrolled(self.TIGHT, toa=SECRET)
+        for performance in PERFORMANCES:
+            self.assertEqual(lock.read(moving(drawn(SECRET, **performance))), "toa", performance)
 
     def test_mirror_images_and_quarter_turns_are_different_secrets(self):
         for other in (MIRRORED, TURNED):

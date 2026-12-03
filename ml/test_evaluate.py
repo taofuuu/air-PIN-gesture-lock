@@ -13,7 +13,7 @@ import numpy as np
 
 from dataset import Recording
 from evaluate import COMMON, JUNK, OTHERS, draws_another, enrol_with_redos, everyone, header, join, rounds, verdict
-from lock import COMMON_SHAPE, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, Refusal, tip_path
+from lock import COMMON_SHAPE, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, Refusal, tip_path
 from test_lock import UP, drawn, then
 
 PEOPLE = ("toa", "chin", "pp")
@@ -109,7 +109,7 @@ class Saved(unittest.TestCase):
 
         defines = dict(re.findall(r"#define SECRET_GESTURE_MODEL_(\w+) (\S+)", text))
         expected = {"THRESHOLD": 0.25, "CONSISTENCY_LIMIT": np.inf, "COMMON_SHAPE_LIMIT": -np.inf, "MIN_TRAVEL": 15,
-                    "MAX_TWIST_SHARE": 0.5, "GRAVITY_SAMPLES": GRAVITY_SAMPLES, "POINTS": POINTS, "PATH_SIZE": 1,
+                    "MAX_TWIST_SHARE": 0.5, "POINTS": POINTS, "PATH_SIZE": 1,
                     "COMMON_SHAPES": 2, "DESCRIPTION_LENGTH": 2}
         self.assertEqual({k: value(defines[k]) for k in expected}, expected)
         rows = re.findall(r"\{([^{}]*)\}", text)

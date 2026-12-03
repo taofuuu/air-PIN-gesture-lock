@@ -26,7 +26,7 @@ import numpy as np
 
 from collect import RATE_HZ
 from dataset import load
-from lock import (COMMON_SHAPE, DEG_PER_COUNT, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, UNSURE, Dtw, Lock, Refusal,
+from lock import (COMMON_SHAPE, DEG_PER_COUNT, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, UNSURE, Dtw, Lock, Refusal,
                   resample, tip_path, travel_and_twist)
 
 JOINED_CLASSES = 1000  # tries at a distinct sequence of short gestures; repeats are dropped
@@ -411,7 +411,8 @@ def header(limits, descriptions):
         "#ifndef SECRET_GESTURE_MODEL_H", "#define SECRET_GESTURE_MODEL_H", "",
         "#include <math.h>  // INFINITY: that check is off", "",
         "// The network's input, (1, 2, POINTS) right then up, is the tip path as lock.tip_path draws it",
-        f"{define}GRAVITY_SAMPLES {GRAVITY_SAMPLES}  // gravity correction averages the press's first samples",
+        "// Gravity correction averages the accelerometer over the whole press, each sample turned back by the",
+        "// gyro to how the wand was held at the press: lock.gravity",
         f"{define}POINTS {POINTS}",
         f"{define}PATH_SIZE 1.0f  // the path's larger extent once scaled",
         "",

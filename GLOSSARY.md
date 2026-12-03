@@ -31,8 +31,7 @@ Rotation of the wand around its own length, away from button-on-top.
 _Avoid_: roll, grip change
 
 **Gravity correction**:
-Undoing twist by using the direction of gravity, measured while the wand is still, as the
-reference for "up".
+Undoing twist by using the direction of gravity as the reference for "up".
 _Avoid_: straightening, levelling
 
 ### Gestures

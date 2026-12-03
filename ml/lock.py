@@ -4,6 +4,7 @@ Backed by DTW, which compares a recording with each user's five enrolment tries,
 in network.py. A junk check runs first, so read answers unsure for junk, and enrol refuses a junk
 try, a try unlike the others, or a gesture too close to a common shape.
 """
+import math
 from enum import Enum
 from typing import NamedTuple
 
@@ -13,8 +14,8 @@ from collect import RATE_HZ
 
 TRIES = 5  # enrolment tries per secret gesture
 POINTS = 128  # along a tip path; a 5 s gesture is 500 samples, its parts a few dozen each
-GRAVITY_SAMPLES = 5  # the lock gets no lead-in, so gravity comes from the start of the press
 DEG_PER_COUNT = 500 / 32768 / RATE_HZ  # degrees turned during one sample, per gyro count
+RAD_PER_COUNT = math.radians(DEG_PER_COUNT)
 UNSURE = Enum("Answer", "UNSURE").UNSURE  # what read answers for junk, never equal to a user; None is no match
 JUNK_TRY, MISMATCHED_TRY, COMMON_SHAPE = "junk try", "mismatched try", "common shape"
 
@@ -52,13 +53,43 @@ def tip_path(samples):
     Takes raw counts from press to release. Speed and size are removed, and so is twist; direction,
     orientation and proportions stay. Plain arithmetic only, so the firmware can repeat it exactly.
     """
-    _, ay, az = samples[:GRAVITY_SAMPLES, :3].mean(0)
+    _, ay, az = gravity(samples)
     twist = np.arctan2(ay, az)  # gravity correction: turn the wand back until gravity is z
     c, s = np.cos(twist), np.sin(twist)
     gy, gz = samples[:, 4], samples[:, 5]
     gy, gz = c * gy - s * gz, s * gy + c * gz
     # Turning about -z moves the tip right and about -y up; twist (about x) is dropped
     return resample(np.vstack([[0, 0], np.cumsum(np.c_[-gz, -gy], 0)]))
+
+
+def gravity(samples):
+    """Which way gravity pointed in the wand at the press, in raw counts: the accelerometer averaged over
+    the whole press, each sample first turned back by the gyro to how the wand was held at the press.
+
+    The lock gets no lead-in, and a press made while the wand is already moving puts that movement's
+    push in the press's first samples: on petch's long gestures, the twist from the first 5 disagreed
+    with the twist just before the press by up to 18 degrees. Over the whole press the pushes add up to
+    about nothing. Plain arithmetic only, so the firmware can repeat it: the turn since the press is a
+    unit quaternion (w, x, y, z).
+    """
+    w, x, y, z = 1.0, 0.0, 0.0, 0.0
+    up = [0.0, 0.0, 0.0]
+    for ax, ay, az, gx, gy, gz in samples.tolist():
+        # this sample's acceleration turned back to the press: v + 2w(q x v) + 2q x (q x v)
+        tx, ty, tz = 2 * (y * az - z * ay), 2 * (z * ax - x * az), 2 * (x * ay - y * ax)
+        up[0] += ax + w * tx + y * tz - z * ty
+        up[1] += ay + w * ty + z * tx - x * tz
+        up[2] += az + w * tz + x * ty - y * tx
+        # then the turn during this sample, about the gyro's axis
+        rx, ry, rz = gx * RAD_PER_COUNT, gy * RAD_PER_COUNT, gz * RAD_PER_COUNT
+        angle = math.sqrt(rx * rx + ry * ry + rz * rz)
+        if angle:
+            c, s = math.cos(angle / 2), math.sin(angle / 2) / angle
+            w, x, y, z = (w * c - (x * rx + y * ry + z * rz) * s, x * c + (w * rx + y * rz - z * ry) * s,
+                          y * c + (w * ry + z * rx - x * rz) * s, z * c + (w * rz + x * ry - y * rx) * s)
+            norm = math.sqrt(w * w + x * x + y * y + z * z)
+            w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    return up
 
 
 def resample(tip):
