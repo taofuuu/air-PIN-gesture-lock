@@ -119,7 +119,7 @@ def _enrol(client: TestClient, user: dict[str, str], seed: int) -> int:
 def test_an_enrolled_user_is_downloaded_with_their_slot_and_recordings_as_received():
     with _Harness() as client:
         alice = _sign_in(client, "alice")
-        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0}
+        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0, "enrolled": False}
 
         start = client.post("/api/enrolment", headers=alice)
         assert start.status_code == 201
@@ -128,7 +128,7 @@ def test_an_enrolled_user_is_downloaded_with_their_slot_and_recordings_as_receiv
             res = _upload(client, slot, take, _recording(100 + take))
             assert res.status_code == 200
             assert res.json() == {"slot": slot, "take": take}
-            assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": True, "recordings_stored": take}
+            assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": True, "recordings_stored": take, "enrolled": take == 5}
 
         download = client.get("/api/device/enrolment-recordings", headers=DEVICE)
         assert download.json() == [{"slot": slot, "recordings": [_recording(101), _recording(102), _recording(103), _recording(104), _recording(105)]}]
@@ -157,7 +157,7 @@ def test_upload_is_refused_to_a_user_session_and_outside_the_open_enrolment():
 
         client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
         assert _upload(client, slot, 1, _recording(1)).status_code == 409  # the wand was released
-        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0}
+        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0, "enrolled": False}
 
 
 def test_a_malformed_recording_is_never_stored():
@@ -206,7 +206,7 @@ def test_enrolment_reserves_the_wand_like_gesture_capture():
 
         assert client.post("/api/enrolment", headers=bob).json() == {"detail": "wand busy"}
         assert client.post("/api/gesture-capture", headers=bob).status_code == 409
-        assert client.get("/api/enrolment", headers=bob).json() == {"enrolling": False, "recordings_stored": 0}
+        assert client.get("/api/enrolment", headers=bob).json() == {"enrolling": False, "recordings_stored": 0, "enrolled": False}
 
         client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
         capture = client.post("/api/gesture-capture", headers=bob).json()
@@ -292,20 +292,37 @@ def test_deleted_users_slots_are_retired_published_and_never_reused():
             assert db.scalar(select(func.count()).select_from(EnrolmentRecording)) == 0
 
 
-def test_enrolling_again_retires_the_old_slot():
+def test_enrolling_again_keeps_the_old_gesture_until_the_new_one_is_complete():
     with _Harness() as client:
         fake = _FakeMqttClient()
         client.app.state.mqtt_bridge._client = fake
         alice = _sign_in(client, "alice")
         old_slot = _enrol(client, alice, 10)
-        assert fake.retired() == []
+
+        # An abandoned attempt leaves the old gesture in place.
+        abandoned = client.post("/api/enrolment", headers=alice).json()
+        assert _upload(client, abandoned["slot"], 1, _recording(1)).status_code == 200
+        client.delete(f"/api/gesture-capture/{abandoned['capture_token']}", headers=alice)
+        assert client.get("/api/enrolment", headers=alice).json() == {
+            "enrolling": False, "recordings_stored": 0, "enrolled": True,
+        }
 
         start = client.post("/api/enrolment", headers=alice).json()
-        assert start["slot"] != old_slot
-        assert fake.retired() == [("wand/retired", f"{old_slot}", 1, True)]
-        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": True, "recordings_stored": 0}
+        assert start["slot"] not in (old_slot, abandoned["slot"])
         assert _upload(client, old_slot, 1, _recording(1)).status_code == 409
-        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).json() == []
+        for take in range(1, 5):
+            assert _upload(client, start["slot"], take, _recording(20 + take)).status_code == 200
+        assert client.get("/api/enrolment", headers=alice).json() == {
+            "enrolling": True, "recordings_stored": 4, "enrolled": True,
+        }
+        assert fake.retired() == []
+        assert [s["slot"] for s in client.get("/api/device/enrolment-recordings", headers=DEVICE).json()] == [old_slot]
+
+        assert _upload(client, start["slot"], 5, _recording(25)).status_code == 200
+        assert fake.retired() == [("wand/retired", f"{old_slot} {abandoned['slot']}", 1, True)]
+        assert [s["slot"] for s in client.get("/api/device/enrolment-recordings", headers=DEVICE).json()] == [start["slot"]]
+        assert _upload(client, start["slot"], 5, _recording(25)).status_code == 200  # a resend retires nothing more
+        assert len(fake.retired()) == 1
 
 
 def test_no_user_or_admin_response_contains_a_recordings_samples():

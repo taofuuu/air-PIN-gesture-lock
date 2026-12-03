@@ -5,14 +5,13 @@ No response here ever carries a recording, not even to its owner (ADR 0009, item
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_session
 from app.models import Enrolment, UserSession
 from app.routers.gesture_capture import GestureCaptureResponse
-from app.services.enrolment import retire_secret_gesture, stored_recordings
+from app.services.enrolment import is_enrolled, recordings_in
 from app.services.gesture_capture import GestureCaptureManager, WandBusyError
 
 router = APIRouter(prefix="/api/enrolment", tags=["enrolment"])
@@ -23,8 +22,9 @@ class EnrolmentStartResponse(GestureCaptureResponse):
 
 
 class EnrolmentStatus(BaseModel):
-    enrolling: bool
-    recordings_stored: int
+    enrolling: bool  # this user's enrolment holds the wand
+    recordings_stored: int  # in that enrolment
+    enrolled: bool  # the lock opens for this user
 
 
 @router.post("", response_model=EnrolmentStartResponse, status_code=status.HTTP_201_CREATED)
@@ -33,7 +33,9 @@ async def start_enrolment(
     session: UserSession = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> EnrolmentStartResponse:
-    """Reserve the wand and open an enrolment under a new slot, dropping any earlier secret gesture.
+    """Reserve the wand and open an enrolment under a new slot.
+
+    Any earlier secret gesture keeps working until this enrolment has all its recordings.
 
     Stop it with DELETE /api/gesture-capture/{capture_token}, like any wand reservation.
     """
@@ -48,7 +50,6 @@ async def start_enrolment(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="wand busy")
 
     try:
-        retired = retire_secret_gesture(db, session.user_id)
         enrolment = Enrolment(user_id=session.user_id)
         db.add(enrolment)
         db.commit()
@@ -57,8 +58,6 @@ async def start_enrolment(
         await manager.stop_capture(capture["capture_token"])
         raise
     await manager.set_enrolment_slot(capture["capture_token"], enrolment.slot)
-    if retired:
-        request.app.state.mqtt_bridge.publish_retired_slots()
     return EnrolmentStartResponse(**capture, slot=enrolment.slot)
 
 
@@ -69,8 +68,10 @@ async def get_enrolment_status(
     db: Session = Depends(get_db),
 ) -> EnrolmentStatus:
     open_slot = await request.app.state.gesture_capture.enrolment_slot_holding_wand()
-    my_slot = db.scalar(select(Enrolment.slot).where(Enrolment.user_id == session.user_id))
+    open_enrolment = db.get(Enrolment, open_slot) if open_slot is not None else None
+    enrolling = open_enrolment is not None and open_enrolment.user_id == session.user_id
     return EnrolmentStatus(
-        enrolling=open_slot is not None and open_slot == my_slot,
-        recordings_stored=stored_recordings(db, session.user_id),
+        enrolling=enrolling,
+        recordings_stored=recordings_in(db, open_slot) if enrolling else 0,
+        enrolled=is_enrolled(db, session.user_id),
     )

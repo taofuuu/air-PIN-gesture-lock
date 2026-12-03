@@ -12,6 +12,8 @@ from app.services.enrolment import (
     RECORDINGS_PER_ENROLMENT,
     check_recording,
     enrolled_recordings,
+    recordings_in,
+    retire_secret_gesture,
 )
 
 router = APIRouter(prefix="/api/device", tags=["device"], dependencies=[Depends(get_current_device)])
@@ -67,5 +69,12 @@ async def upload_enrolment_recording(
         db.add(EnrolmentRecording(slot=slot, take=take, csv=csv_text))
     else:
         recording.csv = csv_text
+    db.flush()
+    # The new gesture is complete: only now does the user's earlier one stop working (ADR 0012).
+    retired = recordings_in(db, slot) == RECORDINGS_PER_ENROLMENT and retire_secret_gesture(
+        db, enrolment.user_id, keep_slot=slot
+    )
     db.commit()
+    if retired:
+        request.app.state.mqtt_bridge.publish_retired_slots()
     return StoredRecording(slot=slot, take=take)

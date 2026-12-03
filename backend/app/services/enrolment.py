@@ -39,15 +39,20 @@ def check_recording(csv_text: str) -> None:
         )
 
 
-def enrolled_recordings(db: Session) -> dict[int, list[str]]:
-    """Every live slot with all its recordings stored, mapped to its recordings in take order."""
-    complete = (
+def _complete_slots():
+    """Live slots with all their recordings stored: the users the lock opens for."""
+    return (
         select(EnrolmentRecording.slot)
         .join(Enrolment, Enrolment.slot == EnrolmentRecording.slot)
         .where(Enrolment.user_id.is_not(None))
         .group_by(EnrolmentRecording.slot)
         .having(func.count() == RECORDINGS_PER_ENROLMENT)
     )
+
+
+def enrolled_recordings(db: Session) -> dict[int, list[str]]:
+    """Every complete live slot, mapped to its recordings in take order."""
+    complete = _complete_slots()
     rows = db.execute(
         select(EnrolmentRecording.slot, EnrolmentRecording.csv)
         .where(EnrolmentRecording.slot.in_(complete))
@@ -59,9 +64,11 @@ def enrolled_recordings(db: Session) -> dict[int, list[str]]:
     return result
 
 
-def retire_secret_gesture(db: Session, user_id: uuid.UUID) -> bool:
-    """Retire the user's slots and delete their recordings (ADR 0012). Does not commit."""
-    slots = list(db.scalars(select(Enrolment.slot).where(Enrolment.user_id == user_id)))
+def retire_secret_gesture(db: Session, user_id: uuid.UUID, keep_slot: int | None = None) -> bool:
+    """Retire the user's slots but keep_slot and delete their recordings (ADR 0012). Does not commit."""
+    slots = list(
+        db.scalars(select(Enrolment.slot).where(Enrolment.user_id == user_id, Enrolment.slot != keep_slot))
+    )
     if not slots:
         return False
     # Slots first: this waits for an upload holding a slot's row, so its recording is then deleted too.
@@ -74,10 +81,11 @@ def retired_slots(db: Session) -> list[int]:
     return list(db.scalars(select(Enrolment.slot).where(Enrolment.user_id.is_(None)).order_by(Enrolment.slot)))
 
 
-def stored_recordings(db: Session, user_id: uuid.UUID) -> int:
+def recordings_in(db: Session, slot: int) -> int:
+    return db.scalar(select(func.count()).select_from(EnrolmentRecording).where(EnrolmentRecording.slot == slot))
+
+
+def is_enrolled(db: Session, user_id: uuid.UUID) -> bool:
     return db.scalar(
-        select(func.count())
-        .select_from(EnrolmentRecording)
-        .join(Enrolment, Enrolment.slot == EnrolmentRecording.slot)
-        .where(Enrolment.user_id == user_id)
-    )
+        select(Enrolment.slot).where(Enrolment.user_id == user_id, Enrolment.slot.in_(_complete_slots())).limit(1)
+    ) is not None
