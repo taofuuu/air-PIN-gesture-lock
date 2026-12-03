@@ -109,6 +109,8 @@ neither a digit nor a wrong digit, and the user is asked to repeat
 STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock)
                  MATCH <slot>    NO MATCH     UNSURE         (secret gestures)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
+                 FORGET <slot>   (that slot's user was deleted)
+Either way:      REC <slot> <take> <rows> ... END <crc32>    REC OK / REC FAIL   (one enrolment take)
 ```
 
 `GESTURE <id>` belongs to the four-stroke lock. Under secret gestures the lock reports
@@ -118,11 +120,52 @@ user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing
 ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
 the four-stroke lock is removed.
 
-Enrolment recordings cross this wire too, because the IMU is on the STM32 and Wi-Fi is on the ESP32,
-but not as the lines above: a recording is kilobytes, and both ends read 64-byte lines and drop
-unknown ones. They go in a bulk transfer with its own framing and an acknowledgement per recording,
-as the seven-column CSV `ml/collect.py` already writes. The framing is not defined yet
-([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
+`FORGET <slot>` makes the lock erase that slot's secret gesture from flash; a slot it does not hold is
+ignored, so the ESP32 can send the whole retired list again on every reconnect
+([ADR 0012](docs/adr/0012-the-lock-forgets-a-deleted-user-from-a-retained-list.md)).
+
+Enrolment recordings cross this wire too, because the IMU is on the STM32 and Wi-Fi is on the ESP32.
+One take crosses as a bulk transfer, STM32 to ESP32 during enrolment and ESP32 to STM32 during a
+rebuild, with the same framing both ways
+([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)):
+
+```
+sender:    REC <slot> <take> <rows>
+           <rows> lines, each one row ax,ay,az,gx,gy,gz,btn
+           END <crc32>
+receiver:  REC OK <slot> <take>    or    REC FAIL <slot> <take>
+```
+
+- **Rows.** Each row is one data row of the seven-column CSV `ml/collect.py` writes, without the
+  column header: the lead-in rows (`btn` 0), then the gesture rows (`btn` 1). The longest possible
+  row, `-32768,` six times and then `1`, is 43 characters, so every line of a transfer fits the
+  64-byte line buffers both ends already have and the take is read row by row.
+- **Header.** `<take>` counts from 1 within one enrolment. A receiver refuses a header whose `<rows>`
+  is more than the recording length limit allows, before any row arrives, so a bad count can never
+  overrun its buffer.
+- **Check.** `<crc32>` is the CRC-32 zlib computes (`zlib.crc32` in Python), as 8 lowercase hex
+  digits, over each row's text followed by one `\n`, whatever line ending was actually sent.
+- **Answer.** The receiver answers `REC OK` only when exactly `<rows>` rows arrived, each has seven
+  integers in int16 range with `btn` 0 or 1, and the CRC matches. Anything else gets `REC FAIL` and
+  the take is thrown away: a wrong count, a bad row, a CRC mismatch, a new `REC` before `END`, or no
+  `END` within 3 s of the previous line. During enrolment the ESP32 answers only once the backend
+  has stored the take too, so the STM32 hears one answer covering both hops. A corrupted take is
+  never stored.
+- **Retry.** The sender treats no answer within 10 s of `END` as `REC FAIL`, resends a failed take up
+  to twice and then reports the failure. It starts the next take only after `REC OK`, which is the
+  flow control. A take that arrives again under the same slot and take number replaces the earlier
+  copy, so a resend after a lost `REC OK` does no harm.
+- **Other lines.** While a take is crossing in one direction, that direction carries nothing else
+  until `END`; the other direction is unaffected, because the UART is full duplex. In practice only an
+  `OPEN` or `FORGET` during a rebuild ever waits, for one take, under 2 s. No `MATCH` or `UNLOCK` is
+  produced during a transfer: the wand is reserved while someone enrols, and the lock opens for nobody
+  while it rebuilds ([ADR 0005](docs/adr/0005-enrolment-recordings-in-the-hosted-database.md)).
+- **Buffers.** The STM32 keeps a take in the buffer the model reads anyway, up to about 18 KB for a
+  six-second take. The ESP32 holds one whole take, never a user's five, between the wire and HTTPS,
+  so a slow request never stalls the wire mid-take.
+
+The lines that ask for an enrolment take or a rebuild, and that mark a rebuild's last take, belong
+to the STM32 and ESP32 issues that implement this (#62, #63) and are not defined here.
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
@@ -134,22 +177,27 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 | `wand/events` | ESP32 → backend | The same text lines interface 4 defines, whichever lock is built |
 | `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
+| `wand/retired` | backend → ESP32 | Every retired slot, separated by spaces, such as `4 9 12` (retained); the ESP32 sends `FORGET <slot>` for each |
 
-`wand/cmd` and the `offline` last will are QoS 1. `wand/events` and the `online` status are QoS 0,
+`wand/cmd`, `wand/retired` and the `offline` last will are QoS 1. `wand/events` and the `online` status are QoS 0,
 because PubSubClient on the ESP32 can only publish at QoS 0, so an event can be lost on a bad link
 and the backend's QoS 1 subscription cannot change that. An event the publish refuses waits in a
 short queue on the ESP32 and is resent when the broker returns, but only while it is a few seconds
 old, so a brief blip is recovered and a longer outage still loses its events. The unlock log is
 therefore a record of what reached the backend, not of what the door did
-([ADR 0010](docs/adr/0010-wand-events-are-replayed-only-while-fresh.md)). Only `wand/status` is retained;
-`wand/events` and `wand/cmd` must not be retained, or a stored `OPEN` would unlock the door on
-every reconnect.
+([ADR 0010](docs/adr/0010-wand-events-are-replayed-only-while-fresh.md)). Only `wand/status` and
+`wand/retired` are retained; `wand/events` and `wand/cmd` must not be retained, or a stored `OPEN`
+would unlock the door on every reconnect. `wand/retired` is retained so that a lock that was offline
+when a user was deleted forgets them as soon as it reconnects
+([ADR 0012](docs/adr/0012-the-lock-forgets-a-deleted-user-from-a-retained-list.md)).
 
 Enrolment recordings do not use MQTT at all. At QoS 0 a dropped recording would never be reported,
 and PubSubClient's packet buffer would have to be raised well past its default to carry one, so
 between the ESP32 and the backend they move over HTTPS instead. The ESP32 verifies the backend with
 the root CA of the backend's host, which need not be the broker's
-([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)).
+([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)), and signs in with its
+own device token, never a user session
+([ADR 0011](docs/adr/0011-the-lock-holds-one-random-device-token.md)).
 
 ## Working rules
 
