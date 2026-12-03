@@ -120,6 +120,24 @@ user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing
 ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
 the four-stroke lock is removed.
 
+After a `MATCH <slot>` the lock tries the relay and sends `UNLOCK OK` or `UNLOCK FAIL`. `NO MATCH` and
+`UNSURE` are not followed by an unlock line. Since `wand/events` can lose any line (interface 5), the
+backend pairs the lines like this:
+
+- **Pairing.** An `UNLOCK OK` or `UNLOCK FAIL` is logged with the matched slot's user when it is the
+  very next line after a `MATCH` and arrives at most 5 s after it. That matches ADR 0010's replay
+  window, so an unlock replayed a few seconds behind a delivered match still pairs; one replayed at the
+  very end of that window can arrive just too late. A retired or unknown slot names no user.
+- **A `MATCH` with no unlock after it** logs nothing. A lost unlock line cannot be told apart from a
+  relay that never answered. Any other line in between (`NO MATCH`, `UNSURE`, `GESTURE`, another
+  `MATCH`), the 5 s passing, or the backend sending `OPEN` ends the pending match. So the `UNLOCK OK`
+  a remote open causes is never credited to an earlier match.
+- **An `UNLOCK OK` or `UNLOCK FAIL` with no match before it** is logged with no user, as before. It is
+  a remote `OPEN`, a four-stroke unlock, or an unlock whose `MATCH` line was lost.
+- **`NO MATCH`** is logged as `UNLOCK_FAIL` with no user, because it is a failed attempt. **`UNSURE`**
+  is never logged, because it is not an attempt (ADR 0002, ADR 0006). The log therefore shows a no match
+  and a refused relay alike.
+
 `FORGET <slot>` makes the lock erase that slot's secret gesture from flash; a slot it does not hold is
 ignored, so the ESP32 can send the whole retired list again on every reconnect
 ([ADR 0012](docs/adr/0012-the-lock-forgets-a-deleted-user-from-a-retained-list.md)).

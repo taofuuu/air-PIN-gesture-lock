@@ -12,7 +12,7 @@ from app.config import Settings, get_settings
 from app.database import SessionLocal, init_db
 from app.models import UnlockLog
 from app.routers import admin, auth, device, enrolment, gesture_capture, health, lock, users, ws
-from app.services.enrolment import retired_slots
+from app.services.enrolment import retired_slots, user_for_slot
 from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
 from app.services.login_guard import LoginGuard
@@ -61,8 +61,10 @@ def create_app(
         if event_kind == "unlock_event":
             db = db_session_factory()
             try:
+                slot = event.get("matched_slot")
+                user = user_for_slot(db, slot) if slot is not None else None
                 log_entry = UnlockLog(
-                    user_id=None,
+                    user_id=user.id if user is not None else None,
                     event_type=event["event_type"],
                     source=event["source"],
                     success=bool(event["success"]),
@@ -71,8 +73,8 @@ def create_app(
                 db.commit()
                 db.refresh(log_entry)
                 event["id"] = log_entry.id
-                event["user_id"] = None
-                event["username"] = None
+                event["user_id"] = str(user.id) if user is not None else None
+                event["username"] = user.username if user is not None else None
                 event["created_at"] = log_entry.created_at.isoformat()
             except SQLAlchemyError as exc:
                 db.rollback()

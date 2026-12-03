@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import ssl
+import time
 from typing import Any, Callable
 
 import paho.mqtt.client as mqtt
@@ -11,6 +12,9 @@ from app.services.ws_hub import WebSocketHub
 
 logger = logging.getLogger(__name__)
 
+# ADR 0010's replay window: a delayed UNLOCK can still be this far behind the MATCH it follows.
+MATCH_PAIRING_SECONDS = 5.0
+
 
 def parse_wand_event(payload: str) -> dict[str, Any] | None:
     """Parse one line from STM32/ESP32 per STRUCTURE.md interface 4 and ADR 0001.
@@ -19,6 +23,7 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
       - GESTURE <int>   (plain int; -1 means unsure)
       - UNLOCK OK
       - UNLOCK FAIL
+      - MATCH <slot>, NO MATCH, UNSURE   (secret gestures, ADR 0008)
     """
     text = payload.strip()
     if not text:
@@ -39,6 +44,22 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
             "unsure": gesture_id == -1,
             "timestamp": now_iso,
         }
+
+    if len(parts) == 2 and parts[0] == "MATCH" and parts[1].isascii() and parts[1].isdigit():
+        return {"type": "match", "slot": int(parts[1]), "timestamp": now_iso}
+
+    if text == "NO MATCH":  # a failed attempt, logged like a refused unlock (ADR 0002, ADR 0006)
+        return {
+            "type": "unlock_event",
+            "event_type": "UNLOCK_FAIL",
+            "source": "HARDWARE",
+            "success": False,
+            "no_match": True,
+            "timestamp": now_iso,
+        }
+
+    if text == "UNSURE":  # not an attempt, so never logged; parsed only so it ends a pending MATCH
+        return {"type": "unsure", "timestamp": now_iso}
 
     if text == "UNLOCK OK":
         return {
@@ -92,6 +113,7 @@ class MqttBridgeService:
         self._retired_slots = retired_slots
         self._loop: asyncio.AbstractEventLoop | None = None
         self._client: mqtt.Client | None = None
+        self._pending_match: tuple[int, float] | None = None
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -135,6 +157,7 @@ class MqttBridgeService:
     def publish_command(self, command: str) -> bool:
         if self._client is None or not self._client.is_connected():
             return False
+        self._pending_match = None  # the UNLOCK OK an OPEN causes must not credit an earlier MATCH
         info = self._client.publish(self._settings.mqtt_topic_cmd, payload=command, qos=1)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 
@@ -159,6 +182,8 @@ class MqttBridgeService:
         event: dict[str, Any] | None = None
         if topic == self._settings.mqtt_topic_events:
             event = parse_wand_event(payload)
+            if event is not None:
+                self._pair_match(event)
         elif topic == self._settings.mqtt_topic_status:
             event = parse_device_status(payload)
 
@@ -178,9 +203,23 @@ class MqttBridgeService:
                         self._gesture_capture.deliver_gesture(event),
                         self._loop,
                     )
-            else:
+            # match and unsure only feed _pair_match; broadcast, they would tell every user when each slot is at the door
+            elif event.get("type") not in ("match", "unsure"):
                 asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
+
+    def _pair_match(self, event: dict[str, Any]) -> None:
+        """STRUCTURE.md interface 4: a MATCH names the user on the very next line, if that is an unlock within the window."""
+        pending, self._pending_match = self._pending_match, None
+        if event["type"] == "match":
+            self._pending_match = (event["slot"], time.monotonic())
+        elif (
+            pending is not None
+            and event["type"] == "unlock_event"
+            and not event.get("no_match")
+            and time.monotonic() - pending[1] <= MATCH_PAIRING_SECONDS
+        ):
+            event["matched_slot"] = pending[0]
 
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties) -> None:
         if str(reason_code) == "Success":

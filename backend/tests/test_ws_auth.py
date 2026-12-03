@@ -139,6 +139,17 @@ def test_ws_events_scopes_unlock_events_by_role_while_sharing_device_status(api_
         assert a_event["username"] == "alice"
 
 
+def test_ws_events_never_send_match_or_unsure_lines(api_client):
+    client, _SessionMaker, app = api_client
+    _bob, _bob_headers, bob_token = _register_and_login(client, "bob", [1], role="user")
+
+    with client.websocket_connect(f"/ws/events?token={bob_token}") as ws_bob:
+        app.state.mqtt_bridge.handle_incoming_message("wand/events", "MATCH 4")
+        app.state.mqtt_bridge.handle_incoming_message("wand/events", "UNSURE")
+        app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")  # marker
+        assert ws_bob.receive_json()["type"] == "device_status"
+
+
 def test_logout_and_account_deletion_close_open_websockets(api_client):
     client, _SessionMaker, _app = api_client
 
