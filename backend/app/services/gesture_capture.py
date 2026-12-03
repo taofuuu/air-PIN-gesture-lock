@@ -22,6 +22,7 @@ class ActiveCapture:
     expires_at: datetime
     websocket: WebSocket | None = None
     expiry_handle: asyncio.TimerHandle | None = None
+    enrolment_slot: int | None = None  # set while this reservation is an enrolment (ADR 0009)
 
 
 class GestureCaptureManager:
@@ -65,7 +66,9 @@ class GestureCaptureManager:
         *,
         owner_token_id: uuid.UUID,
         owner_user_id: uuid.UUID,
+        ttl_seconds: float | None = None,
     ) -> dict[str, Any]:
+        ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         stale_ws: WebSocket | None = None
         async with self._lock:
             if self._active is not None:
@@ -76,11 +79,11 @@ class GestureCaptureManager:
 
             token = secrets.token_urlsafe(24)
             now_mono = time.monotonic()
-            expires_at = datetime.now(timezone.utc) + timedelta(seconds=self._ttl_seconds)
+            expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl)
 
             loop = asyncio.get_running_loop()
             expiry_handle = loop.call_later(
-                self._ttl_seconds,
+                ttl,
                 lambda t=token: asyncio.create_task(self._expire_if_matching(t)),
             )
 
@@ -88,7 +91,7 @@ class GestureCaptureManager:
                 token=token,
                 owner_token_id=owner_token_id,
                 owner_user_id=owner_user_id,
-                expires_monotonic=now_mono + self._ttl_seconds,
+                expires_monotonic=now_mono + ttl,
                 expires_at=expires_at,
                 websocket=None,
                 expiry_handle=expiry_handle,
@@ -97,9 +100,21 @@ class GestureCaptureManager:
         await self._close_socket_quietly(stale_ws, code=1008, reason="Capture expired")
         return {
             "capture_token": token,
-            "expires_in_seconds": self._ttl_seconds,
+            "expires_in_seconds": ttl,
             "expires_at": expires_at,
         }
+
+    async def set_enrolment_slot(self, token: str, slot: int) -> None:
+        async with self._lock:
+            if self._active is not None and self._active.token == token:
+                self._active.enrolment_slot = slot
+
+    async def enrolment_slot_holding_wand(self) -> int | None:
+        """The slot of the enrolment holding the wand right now, if any."""
+        async with self._lock:
+            if self._is_expired(self._active):
+                return None
+            return self._active.enrolment_slot
 
     async def stop_capture(self, token: str) -> bool:
         ws_to_close: WebSocket | None = None

@@ -9,6 +9,7 @@ from app.dependencies import require_admin
 from app.models import User
 from app.routers.users import ensure_other_admin_remains, serialize_user_detail
 from app.schemas.users import DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
+from app.services.enrolment import retire_secret_gesture
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -70,8 +71,11 @@ async def delete_user_by_admin(
             detail="User not found",
         )
     ensure_other_admin_remains(db, target)
+    retired = retire_secret_gesture(db, target.id)
     db.delete(target)
     db.commit()
+    if retired:
+        request.app.state.mqtt_bridge.publish_retired_slots()
     await request.app.state.ws_hub.close_for_user(user_id, code=1008)
     await request.app.state.gesture_capture.stop_for_user(user_id)
     return DeleteAccountResponse(

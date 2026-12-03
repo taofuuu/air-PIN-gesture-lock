@@ -17,6 +17,7 @@ from app.schemas.users import (
     UserDetail,
     WandPinStatusResponse,
 )
+from app.services.enrolment import retire_secret_gesture
 from app.services.security import (
     hash_account_password,
     hash_gesture_password,
@@ -129,8 +130,11 @@ async def delete_my_account(
 ) -> DeleteAccountResponse:
     ensure_other_admin_remains(db, current_user)
     deleted_id = current_user.id
+    retired = retire_secret_gesture(db, current_user.id)
     db.delete(current_user)
     db.commit()
+    if retired:
+        request.app.state.mqtt_bridge.publish_retired_slots()
     await request.app.state.ws_hub.close_for_user(deleted_id, code=1008)
     await request.app.state.gesture_capture.stop_for_user(deleted_id)
     return DeleteAccountResponse(

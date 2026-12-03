@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import uuid
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -71,3 +73,20 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
             detail="Admin privileges required",
         )
     return current_user
+
+
+def get_current_device(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> None:
+    """Accept only the lock's device token (ADR 0011). No user session passes, and nothing else does."""
+    expected = request.app.state.settings.device_token_sha256.strip().lower()
+    if credentials is not None and credentials.scheme.lower() == "bearer" and expected:
+        presented = hashlib.sha256(credentials.credentials.encode()).hexdigest()
+        if hmac.compare_digest(presented, expected):
+            return
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid device token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
