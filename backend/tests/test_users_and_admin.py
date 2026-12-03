@@ -139,6 +139,39 @@ def test_get_and_update_own_profile_requires_current_password(api_client):
     )
 
 
+def test_wrong_current_account_passwords_on_profile_change_count_towards_the_sign_in_lockout(api_client):
+    client, _SessionMaker, _app = api_client
+    _alice, headers = _register_and_login(client, "alice", "alicepass1")
+
+    def login(password: str) -> int:
+        return client.post(
+            "/api/auth/login", json={"username": "alice", "password": password}
+        ).status_code
+
+    def rename(current_password: str) -> int:
+        return client.patch(
+            "/api/users/me",
+            headers=headers,
+            json={"current_password": current_password, "new_username": "alice2"},
+        ).status_code
+
+    for _ in range(3):
+        assert login("wrongpassword") == 401
+    for _ in range(2):
+        assert rename("wrongpassword") == 403
+
+    assert login("alicepass1") == 429
+    assert rename("alicepass1") == 429
+    assert (
+        client.put(
+            "/api/users/me/wand-pin",
+            headers=headers,
+            json={"current_password": "alicepass1", "gesture_sequence": [0, 2, 1]},
+        ).status_code
+        == 429
+    )
+
+
 def test_user_can_record_update_and_delete_own_wand_gesture_pin(api_client):
     client, SessionMaker, _app = api_client
     alice, headers = _register_and_login(client, "alice", "alicepass1", role="user")
