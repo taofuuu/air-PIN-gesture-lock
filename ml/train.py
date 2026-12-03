@@ -35,19 +35,15 @@ HEADER = ONNX.with_suffix(".h")
 
 
 def preprocess(r):
-    """One recording as the model's input, (6, MAX_SAMPLES) floats. gesture.c must repeat this exactly."""
-    x = r.samples.astype(np.float32) / 32768  # 1.0 = 4 g or 500 deg/s, the sensor's full scale
+    """One recording as the model's input, (6, MAX_SAMPLES) floats. gesture.c must repeat this exactly,
+    including keeping only the first MAX_SAMPLES of a longer hold."""
+    x = r.samples[:MAX_SAMPLES].astype(np.float32) / 32768  # 1.0 = 4 g or 500 deg/s, the sensor's full scale
     _, ay, az = r.samples[:GRAVITY_SAMPLES, :3].mean(0)
     roll = np.arctan2(ay, az)  # gravity correction: turn around the wand's length (x) until gravity is z
     c, s = np.cos(roll), np.sin(roll)
     for y, z in ((1, 2), (4, 5)):  # accel, then gyro
         x[:, y], x[:, z] = c * x[:, y] - s * x[:, z], s * x[:, y] + c * x[:, z]
     return np.pad(x, ((0, MAX_SAMPLES - len(x)), (0, 0))).T
-
-
-def skip_long(recordings):
-    """The recordings that fit the model's input. Longer ones, such as slow strokes or secret gestures, are left out."""
-    return [r for r in recordings if len(r.samples) <= MAX_SAMPLES]
 
 
 def batch(recordings):
@@ -137,10 +133,7 @@ def export(model, threshold):
 
 def main():
     import torch
-    _, loaded = load()
-    recordings = skip_long(loaded)
-    if len(recordings) < len(loaded):
-        print(f"skipped {len(loaded) - len(recordings)} recordings longer than {MAX_SAMPLES / RATE_HZ} s")
+    _, recordings = load()
     strokes = [r for r in recordings if r.gesture in GESTURES]
     if {r.gesture for r in strokes} != set(GESTURES):
         raise SystemExit(f"ml/data/ needs recordings of all of {GESTURES}")

@@ -10,7 +10,7 @@ from check_recordings import compare, dtw_many
 from collect import asked, recordings, save, wrong_way
 from dataset import Recording, load, read
 from lock import POINTS, dtw
-from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess, skip_long
+from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess
 
 
 def line(btn, v=0):
@@ -115,10 +115,9 @@ class Preprocess(unittest.TestCase):
         np.testing.assert_allclose(x[:, 0], self.samples[0] / 32768)
         self.assertFalse(x[:, 60:].any())
 
-    def test_skips_recordings_longer_than_2_s(self):
-        lengths = [30, 200, 201, 600]  # samples at 100 Hz
-        kept = skip_long([self.rec(np.zeros((n, 6), np.int16)) for n in lengths])
-        self.assertEqual([len(r.samples) for r in kept], [30, 200])
+    def test_keeps_the_first_2_s_of_a_longer_hold_as_gesture_c_does(self):
+        long = np.tile(self.samples, (600 // len(self.samples) + 1, 1))[:600]  # 6 s at 100 Hz
+        np.testing.assert_array_equal(preprocess(self.rec(long)), preprocess(self.rec(long[:MAX_SAMPLES])))
 
 
 class OneMovement(unittest.TestCase):
