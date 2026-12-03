@@ -56,9 +56,27 @@ static bool wifiWasConnected = false;
 static const unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
 static const unsigned long RETRY_INTERVAL_MS = 3000;
 
+static bool isDigits(const char *p)
+{
+  if (*p == '\0')
+  {
+    return false;
+  }
+  while (*p != '\0')
+  {
+    if (*p < '0' || *p > '9')
+    {
+      return false;
+    }
+    p++;
+  }
+  return true;
+}
+
 static bool isValidProtocolLine(const char *line)
 {
-  if (strcmp(line, "UNLOCK OK") == 0 || strcmp(line, "UNLOCK FAIL") == 0)
+  if (strcmp(line, "UNLOCK OK") == 0 || strcmp(line, "UNLOCK FAIL") == 0 ||
+      strcmp(line, "NO MATCH") == 0 || strcmp(line, "UNSURE") == 0)
   {
     return true;
   }
@@ -67,23 +85,13 @@ static bool isValidProtocolLine(const char *line)
   if (strncmp(line, "GESTURE ", 8) == 0)
   {
     const char *p = line + 8;
-    if (*p == '-')
-    {
-      p++;
-    }
-    if (*p == '\0')
-    {
-      return false;
-    }
-    while (*p != '\0')
-    {
-      if (*p < '0' || *p > '9')
-      {
-        return false;
-      }
-      p++;
-    }
-    return true;
+    return isDigits(*p == '-' ? p + 1 : p);
+  }
+
+  /* Match "MATCH <slot>", a plain non-negative int (ADR 0008) */
+  if (strncmp(line, "MATCH ", 6) == 0)
+  {
+    return isDigits(line + 6);
   }
 
   return false;

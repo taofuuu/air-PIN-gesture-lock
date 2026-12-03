@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Enrolment, EnrolmentRecording
+from app.models import Enrolment, EnrolmentRecording, User
 
 RECORDINGS_PER_ENROLMENT = 5
 
@@ -89,3 +89,9 @@ def is_enrolled(db: Session, user_id: uuid.UUID) -> bool:
     return db.scalar(
         select(Enrolment.slot).where(Enrolment.user_id == user_id, Enrolment.slot.in_(_complete_slots())).limit(1)
     ) is not None
+
+
+def user_for_slot(db: Session, slot: int) -> User | None:
+    """The user a slot credits; a retired or unknown slot credits nobody (ADR 0008)."""
+    enrolment = db.get(Enrolment, slot)
+    return db.get(User, enrolment.user_id) if enrolment is not None and enrolment.user_id is not None else None

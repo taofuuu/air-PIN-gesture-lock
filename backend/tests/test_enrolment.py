@@ -342,3 +342,89 @@ def test_no_user_or_admin_response_contains_a_recordings_samples():
                 responses.append(client.get(path, headers=headers))
         assert all(sample not in r.text for r in responses)
         assert sample in client.get("/api/device/enrolment-recordings", headers=DEVICE).text
+
+
+def _wand(client: TestClient, *lines: str) -> None:
+    for line in lines:
+        client.app.state.mqtt_bridge.handle_incoming_message("wand/events", line)
+
+
+def _hardware_log(client: TestClient, admin: dict[str, str]) -> list[tuple[str, str | None]]:
+    """Hardware rows of the unlock log, oldest first, as (event_type, username)."""
+    logs = client.get("/api/lock/logs", headers=admin).json()
+    return [(e["event_type"], e["username"]) for e in reversed(logs) if e["source"] == "HARDWARE"]
+
+
+def test_an_unlock_right_after_a_match_names_the_matched_user():
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        slot = _enrol(client, alice, 10)
+
+        _wand(client, f"MATCH {slot}", "UNLOCK OK")
+        assert _hardware_log(client, admin) == [("UNLOCK_OK", "alice")]
+        assert [e["event_type"] for e in client.get("/api/lock/logs", headers=alice).json()] == ["UNLOCK_OK"]
+
+
+def test_a_no_match_is_a_failed_attempt_and_an_unsure_is_not():
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        _wand(client, "UNSURE", "NO MATCH", "UNSURE")
+        assert _hardware_log(client, admin) == [("UNLOCK_FAIL", None)]
+
+
+def test_a_match_pairs_only_with_the_unlock_line_right_after_it(monkeypatch):
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        slot = _enrol(client, alice, 10)
+
+        _wand(client, f"MATCH {slot}", "UNLOCK FAIL")  # a refused relay still names who tried
+        _wand(client, "UNLOCK OK")  # no MATCH before it: a four-stroke unlock or a lost MATCH line
+        _wand(client, f"MATCH {slot}")  # no unlock after it: nothing to log
+        _wand(client, f"MATCH {slot}", "UNSURE", "UNLOCK OK")  # another line in between ends the match
+        _wand(client, f"MATCH {slot}", "GESTURE 2", "UNLOCK OK")
+        _wand(client, f"MATCH {slot}", "NO MATCH")  # a no match is never credited to anyone
+        _wand(client, "MATCH \u00b2", "MATCH x", "UNLOCK OK")  # a malformed MATCH is ignored, not a crash
+        assert _hardware_log(client, admin) == [
+            ("UNLOCK_FAIL", "alice"),
+            ("UNLOCK_OK", None),
+            ("UNLOCK_OK", None),
+            ("UNLOCK_OK", None),
+            ("UNLOCK_FAIL", None),
+            ("UNLOCK_OK", None),
+        ]
+
+        now = [1000.0]
+        monkeypatch.setattr("app.services.mqtt_bridge.time.monotonic", lambda: now[0])
+        _wand(client, f"MATCH {slot}")
+        now[0] += 5.0
+        _wand(client, "UNLOCK OK")  # 5 s later still pairs
+        _wand(client, f"MATCH {slot}")
+        now[0] += 5.1
+        _wand(client, "UNLOCK OK")  # past the window it does not
+        assert _hardware_log(client, admin)[-2:] == [("UNLOCK_OK", "alice"), ("UNLOCK_OK", None)]
+
+
+def test_a_match_on_a_retired_slot_names_no_user():
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        slot = _enrol(client, alice, 10)
+        assert client.delete("/api/users/me", headers=alice).status_code == 200
+
+        _wand(client, f"MATCH {slot}", "UNLOCK OK", "MATCH 999", "UNLOCK OK")
+        assert _hardware_log(client, admin) == [("UNLOCK_OK", None), ("UNLOCK_OK", None)]
+
+
+def test_a_remote_open_ends_a_pending_match():
+    with _Harness() as client:
+        client.app.state.mqtt_bridge._client = _FakeMqttClient()
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        slot = _enrol(client, alice, 10)
+
+        _wand(client, f"MATCH {slot}")  # the lock refused to open, so no UNLOCK followed
+        assert client.post("/api/lock/unlock", headers=admin).status_code == 200
+        _wand(client, "UNLOCK OK")  # the remote open's own unlock
+        assert _hardware_log(client, admin) == [("UNLOCK_OK", None)]
