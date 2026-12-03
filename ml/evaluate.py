@@ -85,6 +85,8 @@ def rounds(recordings, seed=0):
         for r in recordings:
             if r.person == person and is_long(r):
                 users.setdefault(r.gesture, []).append(r)
+        for gesture in [g for g, rs in users.items() if len(rs) < TRIES]:
+            print(f"left out {gesture} as a user: {len(users.pop(gesture))} recordings, enrolment needs {TRIES}")
         split.append(Round(
             person, train, *shapes_and_joined(train, seed), users,
             {OTHERS: [r for r in recordings if r.person != person and r.gesture in impostor_only],

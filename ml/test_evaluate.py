@@ -13,7 +13,7 @@ import numpy as np
 
 from dataset import Recording
 from evaluate import COMMON, JUNK, OTHERS, enrol_with_redos, everyone, header, join, rounds, verdict
-from lock import COMMON_SHAPE, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, Refusal, tip_path
+from lock import COMMON_SHAPE, GRAVITY_SAMPLES, JUNK_TRY, MISMATCHED_TRY, POINTS, TRIES, Refusal, tip_path
 from test_lock import UP, drawn, then
 
 PEOPLE = ("toa", "chin", "pp")
@@ -66,6 +66,12 @@ class Split(unittest.TestCase):
         self.assertTrue(final.joined)
         for parts in final.joined:
             self.assertTrue({p.gesture for p in parts} <= set(SHORT))
+
+    def test_a_long_gesture_with_too_few_recordings_to_enrol_is_not_a_user(self):
+        with redirect_stdout(io.StringIO()) as out:
+            split = rounds(recordings() + made_up("toa_cut_short", "toa", TRIES - 1))
+        self.assertNotIn("toa_cut_short", next(r for r in split if r.person == "toa").users)
+        self.assertIn("toa_cut_short", out.getvalue())
 
     def test_a_try_the_lock_asks_for_again_is_redone_with_the_next_recording(self):
         def lock(tries):  # refuses try 3 while it is recording 2 or 5
