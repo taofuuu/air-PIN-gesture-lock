@@ -14,6 +14,7 @@ from app.models import UnlockLog
 from app.routers import admin, auth, gesture_capture, health, lock, users, ws
 from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
+from app.services.login_guard import LoginGuard
 from app.services.mqtt_bridge import MqttBridgeService
 from app.services.ws_hub import WebSocketHub
 
@@ -123,6 +124,7 @@ def create_app(
     app.state.gesture_capture = capture_manager
     app.state.mqtt_bridge = mqtt_bridge
     app.state.lock_state = lock_state
+    app.state.login_guard = LoginGuard()
     app.state.session_factory = db_session_factory
 
     app.add_middleware(

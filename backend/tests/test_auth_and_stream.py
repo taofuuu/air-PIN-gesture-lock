@@ -135,6 +135,40 @@ def test_login_and_wrong_password_returns_401(api_client):
     assert "password_hash" not in data["user"]
 
 
+def _login_status(client: TestClient, password: str, username: str = "alice") -> int:
+    return client.post(
+        "/api/auth/login", json={"username": username, "password": password}
+    ).status_code
+
+
+def test_sixth_sign_in_try_is_refused_even_with_the_right_account_password_for_15_minutes(
+    api_client, monkeypatch
+):
+    client, _SessionMaker, _app = api_client
+    now = [1000.0]
+    monkeypatch.setattr("app.services.login_guard.monotonic", lambda: now[0])
+    client.post("/api/auth/register", json={"username": "alice", "password": "correcthorse123"})
+
+    for _ in range(5):
+        assert _login_status(client, "wrongpassword123") == 401
+    assert _login_status(client, "correcthorse123") == 429
+
+    now[0] += 15 * 60 - 1
+    assert _login_status(client, "correcthorse123") == 429
+    now[0] += 1
+    assert _login_status(client, "correcthorse123") == 200
+
+
+def test_a_correct_sign_in_resets_the_wrong_account_password_count(api_client):
+    client, _SessionMaker, _app = api_client
+    client.post("/api/auth/register", json={"username": "alice", "password": "correcthorse123"})
+
+    for _ in range(2):
+        for _ in range(4):
+            assert _login_status(client, "wrongpassword123") == 401
+        assert _login_status(client, "correcthorse123") == 200
+
+
 def test_logout_revokes_token_immediately_and_blocks_reuse(api_client):
     client, SessionMaker, _app = api_client
 

@@ -18,7 +18,7 @@ from app.schemas.auth import (
     SessionInfoResponse,
     UserPublic,
 )
-from app.services.security import hash_account_password, verify_account_password
+from app.services.security import hash_account_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -56,13 +56,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 
 
 @router.post("/login", response_model=LoginResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
+def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
     user = db.scalar(
         select(User)
         .options(joinedload(User.lock_pin))
         .where(User.username == payload.username)
     )
-    if user is None or not verify_account_password(payload.password, user.password_hash):
+    password_hash = user.password_hash if user is not None else None
+    if not request.app.state.login_guard.verify(payload.username, payload.password, password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",

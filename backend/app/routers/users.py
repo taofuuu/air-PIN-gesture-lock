@@ -20,7 +20,6 @@ from app.schemas.users import (
 from app.services.security import (
     hash_account_password,
     hash_gesture_password,
-    verify_account_password,
 )
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -66,7 +65,9 @@ async def update_my_profile(
     db: Session = Depends(get_db),
 ) -> UserDetail:
     current_user = session.user
-    if not verify_account_password(payload.current_password, current_user.password_hash):
+    if not request.app.state.login_guard.verify(
+        current_user.username, payload.current_password, current_user.password_hash
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Current password is incorrect",
@@ -152,11 +153,14 @@ def get_my_wand_pin(current_user: User = Depends(get_current_user)) -> WandPinSt
 
 @router.put("/me/wand-pin", response_model=WandPinStatusResponse)
 def set_my_wand_pin(
+    request: Request,
     payload: SetWandPinRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WandPinStatusResponse:
-    if not verify_account_password(payload.current_password, current_user.password_hash):
+    if not request.app.state.login_guard.verify(
+        current_user.username, payload.current_password, current_user.password_hash
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Current password is incorrect",
@@ -189,11 +193,14 @@ def set_my_wand_pin(
 
 @router.delete("/me/wand-pin", response_model=WandPinStatusResponse)
 def delete_my_wand_pin(
+    request: Request,
     payload: DeleteWandPinRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> WandPinStatusResponse:
-    if not verify_account_password(payload.current_password, current_user.password_hash):
+    if not request.app.state.login_guard.verify(
+        current_user.username, payload.current_password, current_user.password_hash
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Current password is incorrect",
