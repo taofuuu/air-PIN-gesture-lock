@@ -28,7 +28,7 @@ Pins are fixed in the CubeMX `.ioc`; keep this table in sync with it.
 | KY-004 | + (middle pin) / - | 3V3 / GND |
 | KY-019 | S | D7 (PA8), GPIO output, high = relay on |
 | KY-019 | + / - | 5V / GND |
-| ESP32 | RX / TX / GND | TBD (UART TX / RX, not USART2) / GND |
+| ESP32 | RX / TX / GND | D8 (PA9, USART1_TX) / D2 (PA10, USART1_RX) / GND |
 
 > Power the solenoid from its own 5V supply through the relay's COM/NO contacts, not from the
 > Nucleo's 5V pin, and put a flyback diode across the solenoid. Share GND with the Nucleo.

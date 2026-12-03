@@ -57,6 +57,6 @@ static const char MQTT_CA_CERT[] =
  */
 #define STM32_UART_BAUD   115200
 #define STM32_UART_TX_PIN 17
-#define STM32_UART_RX_PIN 16
+#define STM32_UART_RX_PIN 18
 
 #endif /* CONFIG_H */

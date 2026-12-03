@@ -37,7 +37,7 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
 | ESP32-S3 Pin | Connects To (Nucleo-F411RE) | Notes |
 | :--- | :--- | :--- |
 | `GPIO 17` (`STM32_UART_TX_PIN`) | `PA10` (`USART1_RX`) | Cross TX → RX |
-| `GPIO 18` (`STM32_UART_RX_PIN`) | `PA9` (`USART1_TX`) | Cross RX → TX |
+| `GPIO 18` (`STM32_UART_RX_PIN`; `GPIO 16` on DevKit V1) | `PA9` (`USART1_TX`) | Cross RX → TX |
 | `GND` | `GND` | Common ground required |
 
 ## 5. Standalone Test (Without STM32)
