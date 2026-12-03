@@ -1,0 +1,327 @@
+import hashlib
+import os
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import sessionmaker
+
+from app.config import Settings
+from app.database import Base, create_db_engine, get_db, init_db
+from app.main import create_app
+from app.models import EnrolmentRecording
+from app.services.mqtt_bridge import MqttBridgeService
+from app.services.ws_hub import WebSocketHub
+
+DEVICE_TOKEN = "test-device-token-0123456789abcdefghijklmnop"
+DEVICE = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+
+
+def _make_app(device_token_sha256: str = hashlib.sha256(DEVICE_TOKEN.encode()).hexdigest()):
+    test_url = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
+    test_engine = create_db_engine(test_url)
+    init_db(test_engine)
+    TestingSessionLocal = sessionmaker(
+        bind=test_engine, autoflush=False, autocommit=False, expire_on_commit=False
+    )
+    settings = Settings(
+        database_url=test_url,
+        mqtt_enabled=False,
+        auto_create_tables=False,
+        door_unlock_duration_seconds=0,
+        device_token_sha256=device_token_sha256,
+    )
+    app = create_app(settings_override=settings, session_factory=TestingSessionLocal)
+
+    def _override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    return app, test_engine
+
+
+class _Harness:
+    def __init__(self, **kwargs):
+        self.app, self.engine = _make_app(**kwargs)
+
+    def __enter__(self) -> TestClient:
+        self.client = TestClient(self.app).__enter__()
+        return self.client
+
+    def __exit__(self, *exc):
+        self.client.__exit__(*exc)
+        Base.metadata.drop_all(bind=self.engine)
+        self.engine.dispose()
+
+
+def _sign_in(client: TestClient, username: str) -> dict[str, str]:
+    password = f"{username}-password"
+    assert client.post("/api/auth/register", json={"username": username, "password": password}).status_code == 201
+    login = client.post("/api/auth/login", json={"username": username, "password": password})
+    return {"Authorization": f"Bearer {login.json()['token_id']}"}
+
+
+def test_download_needs_the_device_token():
+    with _Harness() as client:
+        assert client.get("/api/device/enrolment-recordings").status_code == 401
+        user = _sign_in(client, "alice")
+        assert client.get("/api/device/enrolment-recordings", headers=user).status_code == 401
+        wrong = {"Authorization": "Bearer not-the-device-token"}
+        assert client.get("/api/device/enrolment-recordings", headers=wrong).status_code == 401
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200
+
+
+def test_empty_device_token_setting_accepts_no_device():
+    with _Harness(device_token_sha256="") as client:
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 401
+        empty = {"Authorization": "Bearer "}
+        assert client.get("/api/device/enrolment-recordings", headers=empty).status_code == 401
+
+
+def test_device_token_is_refused_by_user_endpoints():
+    with _Harness() as client:
+        assert client.get("/api/users/me", headers=DEVICE).status_code == 401
+        assert client.post("/api/enrolment", headers=DEVICE).status_code == 401
+        assert client.get("/api/enrolment", headers=DEVICE).status_code == 401
+
+
+def _recording(seed: int) -> str:
+    """A short recording in the format ml/collect.py writes: header, lead-in rows (btn 0), gesture rows (btn 1)."""
+    rows = ["ax,ay,az,gx,gy,gz,btn"]
+    rows += [f"{seed},-{seed},16384,0,0,0,0" for _ in range(5)]
+    rows += [f"{seed + i},-32768,32767,{i},{-i},7,1" for i in range(30)]
+    return "\r\n".join(rows) + "\r\n"
+
+
+def _upload(client: TestClient, slot: int, take: int, csv_text: str, headers=DEVICE):
+    return client.put(
+        f"/api/device/enrolment-recordings/{slot}/{take}",
+        content=csv_text,
+        headers={**headers, "Content-Type": "text/csv"},
+    )
+
+
+def _enrol(client: TestClient, user: dict[str, str], seed: int) -> int:
+    """Open an enrolment for the user, upload all five recordings, release the wand; returns the slot."""
+    start = client.post("/api/enrolment", headers=user)
+    assert start.status_code == 201
+    slot = start.json()["slot"]
+    for take in range(1, 6):
+        assert _upload(client, slot, take, _recording(seed + take)).status_code == 200
+    assert client.delete(f"/api/gesture-capture/{start.json()['capture_token']}", headers=user).status_code == 200
+    return slot
+
+
+def test_an_enrolled_user_is_downloaded_with_their_slot_and_recordings_as_received():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0}
+
+        start = client.post("/api/enrolment", headers=alice)
+        assert start.status_code == 201
+        slot = start.json()["slot"]
+        for take in range(1, 6):
+            res = _upload(client, slot, take, _recording(100 + take))
+            assert res.status_code == 200
+            assert res.json() == {"slot": slot, "take": take}
+            assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": True, "recordings_stored": take}
+
+        download = client.get("/api/device/enrolment-recordings", headers=DEVICE)
+        assert download.json() == [{"slot": slot, "recordings": [_recording(101), _recording(102), _recording(103), _recording(104), _recording(105)]}]
+
+
+def test_an_unfinished_enrolment_is_not_downloaded():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+        for take in range(1, 5):
+            assert _upload(client, slot, take, _recording(take)).status_code == 200
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).json() == []
+
+
+def test_upload_is_refused_to_a_user_session_and_outside_the_open_enrolment():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        assert _upload(client, 1, 1, _recording(1)).status_code == 409  # nobody is enrolling
+
+        start = client.post("/api/enrolment", headers=alice).json()
+        slot = start["slot"]
+        assert _upload(client, slot, 1, _recording(1), headers=alice).status_code == 401
+        assert _upload(client, slot + 1, 1, _recording(1)).status_code == 409
+        assert _upload(client, slot, 6, _recording(1)).status_code == 422
+        assert _upload(client, slot, 0, _recording(1)).status_code == 422
+
+        client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
+        assert _upload(client, slot, 1, _recording(1)).status_code == 409  # the wand was released
+        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": False, "recordings_stored": 0}
+
+
+def test_a_malformed_recording_is_never_stored():
+    good = _recording(1)
+    bad_recordings = [
+        "",
+        good.replace("ax,ay,az,gx,gy,gz,btn", "ax,ay,az,gx,gy,gz"),  # wrong header
+        "ax,ay,az,gx,gy,gz,btn\r\n",  # no rows
+        good + "1,2,3,4,5,6\r\n",  # six columns
+        good + "1,2,3,4,5,6,2\r\n",  # btn not 0 or 1
+        good + "32768,0,0,0,0,0,1\r\n",  # outside int16
+        good + "a,0,0,0,0,0,1\r\n",  # not an integer
+        "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,1\r\n" * 201,  # longer than ml/collect.py allows
+        "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,1\r\n" * 29,  # shorter than ml/collect.py allows
+        "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,0\r\n" * 6 + "0,0,0,0,0,0,1\r\n" * 30,  # lead-in too long
+        good + "0,0,0,0,0,0,0\r\n",  # btn released inside the gesture
+        "\xe9".join(good.split(",", 1)),  # not ASCII
+    ]
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+        for bad in bad_recordings:
+            assert _upload(client, slot, 1, bad).status_code in (413, 422), bad[-40:]
+        assert client.get("/api/enrolment", headers=alice).json()["recordings_stored"] == 0
+
+
+def test_a_take_sent_again_replaces_the_earlier_copy():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+        for take in range(1, 6):
+            assert _upload(client, slot, take, _recording(take)).status_code == 200
+        assert _upload(client, slot, 3, _recording(99)).status_code == 200
+
+        assert client.get("/api/enrolment", headers=alice).json()["recordings_stored"] == 5
+        download = client.get("/api/device/enrolment-recordings", headers=DEVICE).json()
+        assert download == [{"slot": slot, "recordings": [_recording(1), _recording(2), _recording(99), _recording(4), _recording(5)]}]
+
+
+def test_enrolment_reserves_the_wand_like_gesture_capture():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        bob = _sign_in(client, "bob")
+        start = client.post("/api/enrolment", headers=alice).json()
+        assert start["expires_in_seconds"] == Settings().enrolment_ttl_seconds  # longer than a capture's
+
+        assert client.post("/api/enrolment", headers=bob).json() == {"detail": "wand busy"}
+        assert client.post("/api/gesture-capture", headers=bob).status_code == 409
+        assert client.get("/api/enrolment", headers=bob).json() == {"enrolling": False, "recordings_stored": 0}
+
+        client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
+        capture = client.post("/api/gesture-capture", headers=bob).json()
+        assert client.post("/api/enrolment", headers=alice).status_code == 409
+        assert _upload(client, start["slot"], 1, _recording(1)).status_code == 409  # a plain capture takes no uploads
+        client.delete(f"/api/gesture-capture/{capture['capture_token']}", headers=bob)
+
+
+class _FakeMqttClient:
+    """Stands in for paho's client at the bridge's edge and keeps what was published."""
+
+    def __init__(self):
+        self.published: list[tuple[str, str, int, bool]] = []
+
+    def is_connected(self) -> bool:
+        return True
+
+    def loop_stop(self):
+        pass
+
+    def disconnect(self):
+        pass
+
+    def subscribe(self, *_args, **_kwargs):
+        return (0, 1)
+
+    def publish(self, topic, payload=None, qos=0, retain=False):
+        self.published.append((topic, payload, qos, retain))
+        return SimpleNamespace(rc=0)
+
+    def retired(self) -> list[tuple[str, str, int, bool]]:
+        return [p for p in self.published if p[0] == "wand/retired"]
+
+
+def _bridge(retired: list[int]) -> MqttBridgeService:
+    return MqttBridgeService(settings=Settings(mqtt_enabled=False), ws_hub=WebSocketHub(), retired_slots=lambda: retired)
+
+
+def test_bridge_publishes_the_retired_list_retained_at_qos_1_on_connect():
+    fake = _FakeMqttClient()
+    _bridge([4, 9, 12])._on_connect(fake, None, None, "Success", None)
+    assert fake.retired() == [("wand/retired", "4 9 12", 1, True)]
+
+
+def test_bridge_never_publishes_an_empty_retired_list():
+    fake = _FakeMqttClient()
+    bridge = _bridge([])
+    bridge._on_connect(fake, None, None, "Success", None)
+    bridge._client = fake
+    bridge.publish_retired_slots()
+    assert fake.retired() == []
+
+
+def test_deleted_users_slots_are_retired_published_and_never_reused():
+    with _Harness() as client:
+        fake = _FakeMqttClient()
+        client.app.state.mqtt_bridge._client = fake
+        admin = _sign_in(client, "admin")  # the first account is the admin
+        alice = _sign_in(client, "alice")
+        bob = _sign_in(client, "bob")
+        alice_slot = _enrol(client, alice, 10)
+        bob_slot = _enrol(client, bob, 20)
+
+        assert client.delete("/api/users/me", headers=alice).status_code == 200
+        assert fake.retired() == [("wand/retired", f"{alice_slot}", 1, True)]
+        bob_id = client.get("/api/users/me", headers=bob).json()["id"]
+        assert client.delete(f"/api/admin/users/{bob_id}", headers=admin).status_code == 200
+        assert fake.retired()[-1] == ("wand/retired", f"{alice_slot} {bob_slot}", 1, True)
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).json() == []
+
+        carol = _sign_in(client, "carol")
+        carol_slot = _enrol(client, carol, 30)
+        assert carol_slot not in (alice_slot, bob_slot)
+        assert [s["slot"] for s in client.get("/api/device/enrolment-recordings", headers=DEVICE).json()] == [carol_slot]
+
+    # The deleted users' recordings went with them; only their retired slots remain.
+    with _Harness() as client:
+        _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        _enrol(client, alice, 10)
+        assert client.delete("/api/users/me", headers=alice).status_code == 200
+        with client.app.state.session_factory() as db:
+            assert db.scalar(select(func.count()).select_from(EnrolmentRecording)) == 0
+
+
+def test_enrolling_again_retires_the_old_slot():
+    with _Harness() as client:
+        fake = _FakeMqttClient()
+        client.app.state.mqtt_bridge._client = fake
+        alice = _sign_in(client, "alice")
+        old_slot = _enrol(client, alice, 10)
+        assert fake.retired() == []
+
+        start = client.post("/api/enrolment", headers=alice).json()
+        assert start["slot"] != old_slot
+        assert fake.retired() == [("wand/retired", f"{old_slot}", 1, True)]
+        assert client.get("/api/enrolment", headers=alice).json() == {"enrolling": True, "recordings_stored": 0}
+        assert _upload(client, old_slot, 1, _recording(1)).status_code == 409
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).json() == []
+
+
+def test_no_user_or_admin_response_contains_a_recordings_samples():
+    sample = "12346,-32768,32767"  # a row fragment only _recording(12345) contains
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        start = client.post("/api/enrolment", headers=alice)
+        responses = [start]
+        for take in range(1, 6):
+            upload = _upload(client, start.json()["slot"], take, _recording(12345))
+            assert sample in _recording(12345) and upload.status_code == 200
+            responses.append(upload)
+        for headers in (admin, alice):
+            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session", "/api/users/me/wand-pin",
+                         "/api/lock/status", "/api/lock/logs", "/api/admin/users"):
+                responses.append(client.get(path, headers=headers))
+        assert all(sample not in r.text for r in responses)
+        assert sample in client.get("/api/device/enrolment-recordings", headers=DEVICE).text

@@ -83,11 +83,13 @@ class MqttBridgeService:
         ws_hub: WebSocketHub,
         gesture_capture: Any = None,
         on_parsed_event: Callable[[dict[str, Any]], None] | None = None,
+        retired_slots: Callable[[], list[int]] | None = None,
     ) -> None:
         self._settings = settings
         self._ws_hub = ws_hub
         self._gesture_capture = gesture_capture
         self._on_parsed_event = on_parsed_event
+        self._retired_slots = retired_slots
         self._loop: asyncio.AbstractEventLoop | None = None
         self._client: mqtt.Client | None = None
 
@@ -136,6 +138,22 @@ class MqttBridgeService:
         info = self._client.publish(self._settings.mqtt_topic_cmd, payload=command, qos=1)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 
+    def publish_retired_slots(self) -> None:
+        """Republish every retired slot on wand/retired; a lost publish is repeated on reconnect."""
+        if self._client is not None and self._client.is_connected():
+            self._publish_retired(self._client)
+
+    def _publish_retired(self, client: mqtt.Client) -> None:
+        try:
+            slots = self._retired_slots() if self._retired_slots is not None else []
+        except Exception as exc:
+            logger.warning("Could not read retired slots: %s", exc)
+            return
+        if slots:  # an empty retained message would delete the retained list (ADR 0012)
+            client.publish(
+                self._settings.mqtt_topic_retired, payload=" ".join(map(str, slots)), qos=1, retain=True
+            )
+
     def handle_incoming_message(self, topic: str, payload: str) -> dict[str, Any] | None:
         """Parse an incoming MQTT message and broadcast it to connected WebSocket clients."""
         event: dict[str, Any] | None = None
@@ -168,6 +186,7 @@ class MqttBridgeService:
         if str(reason_code) == "Success":
             client.subscribe(self._settings.mqtt_topic_events, qos=1)
             client.subscribe(self._settings.mqtt_topic_status, qos=1)
+            self._publish_retired(client)
             logger.info(
                 "MQTT connected and subscribed to %s, %s",
                 self._settings.mqtt_topic_events,

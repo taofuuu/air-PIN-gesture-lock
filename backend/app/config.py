@@ -24,11 +24,16 @@ class Settings(BaseSettings):
     mqtt_topic_events: str = "wand/events"
     mqtt_topic_cmd: str = "wand/cmd"
     mqtt_topic_status: str = "wand/status"
+    mqtt_topic_retired: str = "wand/retired"
+
+    # SHA-256 hex of the lock's device token (ADR 0011); empty accepts no device.
+    device_token_sha256: str = ""
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     session_expire_hours: int = 24
     door_unlock_duration_seconds: float = 5.0
     gesture_capture_ttl_seconds: float = 60.0
+    enrolment_ttl_seconds: float = 300.0  # five recordings, with resends, need longer than a capture
     auto_create_tables: bool = True
 
     @property

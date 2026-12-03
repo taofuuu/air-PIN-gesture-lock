@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.database import SessionLocal, init_db
 from app.models import UnlockLog
-from app.routers import admin, auth, gesture_capture, health, lock, users, ws
+from app.routers import admin, auth, device, enrolment, gesture_capture, health, lock, users, ws
+from app.services.enrolment import retired_slots
 from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
 from app.services.login_guard import LoginGuard
@@ -90,11 +91,16 @@ def create_app(
                     }
                 )
 
+    def _retired_slots() -> list[int]:
+        with db_session_factory() as db:
+            return retired_slots(db)
+
     mqtt_bridge = MqttBridgeService(
         settings=settings,
         ws_hub=ws_hub,
         gesture_capture=capture_manager,
         on_parsed_event=_handle_hardware_event,
+        retired_slots=_retired_slots,
     )
 
     @asynccontextmanager
@@ -120,6 +126,7 @@ def create_app(
         version="0.3.0",
         lifespan=lifespan,
     )
+    app.state.settings = settings
     app.state.ws_hub = ws_hub
     app.state.gesture_capture = capture_manager
     app.state.mqtt_bridge = mqtt_bridge
@@ -138,6 +145,8 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(gesture_capture.router)
+    app.include_router(enrolment.router)
+    app.include_router(device.router)
     app.include_router(users.router)
     app.include_router(admin.router)
     app.include_router(lock.router)
