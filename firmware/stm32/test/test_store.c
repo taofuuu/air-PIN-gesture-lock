@@ -1,22 +1,31 @@
 /* store.c on a PC, over a RAM stand-in for its flash sector that, like flash, only ever clears bits
  * until the sector is erased. From firmware/stm32:
  *
- *   gcc -Wall -Itest/stub -ICore/Inc -ICore/AI Core/Src/store.c test/test_store.c -o test_store.exe
+ *   gcc -Wall -Itest/stub -ICore/Inc -ICore/AI -ICore/Src test/test_store.c -lm -o test_store.exe
  *   ./test_store.exe
+ *
+ * store.c is included, not linked, so a test can plant records in the sector as a power loss leaves them.
  */
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
-#include "store.h"
+#include "store.c"
 
-/* Stores a made-up secret gesture whose description starts first, 0.5. */
+/* A made-up unit-length description that holds first, an integer below 4096, exactly. */
+static secret_gesture_t made_up(int32_t slot, float first)
+{
+  float x = first / 4096;
+  return (secret_gesture_t){slot, {x, sqrtf(1 - x * x)}};
+}
+
 static int add(int32_t slot, float first)
 {
-  secret_gesture_t g = {slot, {first, 0.5f}};
+  secret_gesture_t g = made_up(slot, first);
   return store_add(&g);
 }
 
-/* The description held for slot, or -99 if none. */
+/* The first held for slot, or -99 if none. */
 static float held(int32_t slot)
 {
   secret_gesture_t all[STORE_MAX_SLOTS];
@@ -26,8 +35,7 @@ static float held(int32_t slot)
     if (all[i].slot == slot)
     {
       assert(found == -99);  // never two for one slot
-      assert(all[i].description[1] == 0.5f);
-      found = all[i].description[0];
+      found = all[i].description[0] * 4096;
     }
   return found;
 }
@@ -98,6 +106,30 @@ static void test_the_sector_filling_up_keeps_what_is_held(void)
     assert(held(slot) == 2995 + slot);
 }
 
+static void test_a_replace_cut_short_holds_the_slot_once(void)
+{
+  store_erase_all();
+  for (int32_t slot = 0; slot < STORE_MAX_SLOTS - 1; slot++)
+    add(slot, 1);
+  add(100, 1);
+  record_t *later = free_record();  // power lost after writing slot 100's new record, before erasing the old
+  *later = (record_t){0xffffffffu, made_up(100, 2)};
+  secret_gesture_t all[STORE_MAX_SLOTS];
+  assert(store_load(all) == STORE_MAX_SLOTS && held(100) == 2);
+  assert(add(200, 1) == -1);  // 16 distinct slots, not 17
+}
+
+static void test_leftover_bytes_are_not_held(void)
+{
+  store_erase_all();
+  records[0] = (record_t){0xffffffffu, {3, {1000, 1000}}};  // not unit length
+  records[1] = (record_t){0xffffffffu, {4, {NAN}}};
+  secret_gesture_t all[STORE_MAX_SLOTS];
+  assert(store_load(all) == 0);
+  secret_gesture_t too_long = {5, {2}};
+  assert(store_add(&too_long) == -1);
+}
+
 int main(void)
 {
   test_added_gestures_are_held();
@@ -107,6 +139,8 @@ int main(void)
   test_no_more_than_the_maximum_are_held();
   test_a_negative_slot_is_refused();
   test_the_sector_filling_up_keeps_what_is_held();
+  test_a_replace_cut_short_holds_the_slot_once();
+  test_leftover_bytes_are_not_held();
   puts("ok");
   return 0;
 }

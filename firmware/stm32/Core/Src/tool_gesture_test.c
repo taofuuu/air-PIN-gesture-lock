@@ -140,9 +140,18 @@ static void command(const char *line)
     printf("enrolling: make your secret gesture %d times\r\n", SECRET_TRIES);
     break;
   case 'f':
-    printf(store_erase(atol(line + 1)) == 0 ? "forgotten\r\n" : "flash failed\r\n");
+  {
+    char *end;
+    long slot = strtol(line + 1, &end, 10);
+    if (end == line + 1)  // no number: atol's 0 would forget slot 0
+    {
+      printf("f <slot>: which slot to forget\r\n");
+      break;
+    }
+    printf(store_erase(slot) == 0 ? "forgotten\r\n" : "flash failed\r\n");
     list();
     break;
+  }
   case 'x':
     printf(store_erase_all() == 0 ? "all forgotten\r\n" : "flash failed\r\n");
     break;

@@ -14,7 +14,7 @@
 #define STORE_MAX_SLOTS 16  // secret gestures held at once; slot numbers themselves may be any int32 >= 0
 
 /* Stores a secret gesture, replacing any its slot already had. Returns 0, or -1 if the slot is
- * negative, STORE_MAX_SLOTS others are already held, or flash failed. */
+ * negative, the description isn't unit length, STORE_MAX_SLOTS others are already held, or flash failed. */
 int store_add(const secret_gesture_t *gesture);
 
 /* Erases one slot (FORGET <slot>, #59); a slot that isn't held is no error. Returns 0, or -1 if flash failed. */

@@ -82,7 +82,13 @@ static int is_free(const record_t *r)
 
 static int is_held(const record_t *r)
 {
-  return r->erased == 0xffffffffu && r->gesture.slot >= 0;
+  if (r->erased != 0xffffffffu || r->gesture.slot < 0)
+    return 0;
+  // Only a unit-length description is one store_add() wrote: leftover or half-erased bytes could match anything
+  float sum = 0;
+  for (size_t i = 0; i < SECRET_GESTURE_MODEL_DESCRIPTION_LENGTH; i++)
+    sum += r->gesture.description[i] * r->gesture.description[i];
+  return sum > 0.999f && sum < 1.001f;  // false for NaN and infinity too
 }
 
 static int write_record(record_t *r, const secret_gesture_t *gesture)
@@ -107,30 +113,27 @@ static record_t *free_record(void)
 /* shortcut: a power loss between the erase and the last write back loses the gestures not yet written;
  * the dashboard holds every enrolment, so a rebuild (#62) restores them. Upgrade to two sectors taking
  * turns if a rebuild ever can't. */
+static secret_gesture_t loaded[STORE_MAX_SLOTS];  // store_add()'s and compact()'s, off the stack
+
 static int compact(void)
 {
-  static secret_gesture_t held[STORE_MAX_SLOTS];
-  size_t n = store_load(held);
+  size_t n = store_load(loaded);
   if (erase_sector() != 0)
     return -1;
   for (size_t i = 0; i < n; i++)
-    if (write_record(&records[i], &held[i]) != 0)
+    if (write_record(&records[i], &loaded[i]) != 0)
       return -1;
   return 0;
 }
 
 int store_add(const secret_gesture_t *gesture)
 {
-  if (gesture->slot < 0)
+  if (!is_held(&(record_t){0xffffffffu, *gesture}))  // a negative slot, or a description store_load() would skip
     return -1;
-  size_t held = 0;
+  size_t held = store_load(loaded);
   int replacing = 0;
-  for (size_t i = 0; i < RECORDS; i++)
-    if (is_held(&records[i]))
-    {
-      held++;
-      replacing |= records[i].gesture.slot == gesture->slot;
-    }
+  for (size_t i = 0; i < held; i++)
+    replacing |= loaded[i].slot == gesture->slot;
   if (!replacing && held >= STORE_MAX_SLOTS)
     return -1;
 
@@ -163,8 +166,18 @@ int store_erase_all(void)
 size_t store_load(secret_gesture_t out[STORE_MAX_SLOTS])
 {
   size_t n = 0;
-  for (size_t i = 0; i < RECORDS && n < STORE_MAX_SLOTS; i++)
+  for (size_t i = 0; i < RECORDS; i++)
     if (is_held(&records[i]))
-      out[n++] = records[i].gesture;
+    {
+      // A replace cut short leaves a slot held twice: the later record, the new one, wins
+      size_t j = 0;
+      while (j < n && out[j].slot != records[i].gesture.slot)
+        j++;
+      if (j < STORE_MAX_SLOTS)
+      {
+        out[j] = records[i].gesture;
+        n += j == n;
+      }
+    }
   return n;
 }
