@@ -23,10 +23,11 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "button.h"
-#include "gesture.h"
 #include "imu.h"
 #include "link.h"
 #include "relay.h"
+#include "secret.h"
+#include "store.h"
 #include "tool.h"
 /* USER CODE END Includes */
 
@@ -39,11 +40,6 @@
 /* USER CODE BEGIN PD */
 #define SAMPLE_PERIOD_MS 10
 #define MAX_READ_FAILS   10  // consecutive failed reads before re-running imu_init()
-#define RESULT_SLOTS     4   // gestures kept before the list is sent one last time and cleared
-// shortcut: any gesture the model is sure of opens the lock, to test the relay end to end before
-// pin.c exists. Anyone who makes one clean stroke gets in: set this to 0 once pin_add() == PIN_OK
-// opens it instead.
-#define UNLOCK_ON_ANY_GESTURE 1
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -58,10 +54,9 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static imu_sample_t recording[GESTURE_MODEL_SAMPLES];  // one button hold
+static imu_sample_t recording[SECRET_MAX_SAMPLES];  // one button hold
 static size_t recorded;
-static int results[RESULT_SLOTS];  // gesture IDs, -1 = unsure
-static int result_count;
+static secret_gesture_t stored[STORE_MAX_SLOTS];  // read back from flash for each gesture
 static uint8_t link_rx_byte;
 static volatile uint8_t link_open_requested;
 /* USER CODE END PV */
@@ -84,37 +79,34 @@ int __io_putchar(int ch)
   return ch;
 }
 
-/* Sends every slot, e.g. "RESULTS 0 3 -1 _" with _ for an empty slot. */
-static void send_results(void)
-{
-  printf("RESULTS");
-  for (int i = 0; i < RESULT_SLOTS; i++)
-  {
-    if (i < result_count)
-      printf(" %d", results[i]);
-    else
-      printf(" _");
-  }
-  printf("\r\n");
-}
-
-/* Classifies the recording just finished, stores the result and sends the list. */
+/* Reads the recording just finished against the secret gestures in flash and reports it
+ * (ADR 0008). Only a match opens; with nothing stored, nothing does. */
 static void finish_gesture(void)
 {
-  int g = gesture_classify(recording, recorded);
-  results[result_count++] = g;
-  send_results();
-  link_send_gesture(g);
-  if (result_count == RESULT_SLOTS)
-    result_count = 0;
-#if UNLOCK_ON_ANY_GESTURE
-  // -1 is unsure and never opens (ADR 0002)
-  if (g >= 0 && relay_open(HAL_GetTick()))
+  uint32_t start = HAL_GetTick();
+  int slot = secret_read(recording, recorded, stored, store_load(stored));
+  unsigned long ms = HAL_GetTick() - start;
+  if (slot == SECRET_UNSURE)
+  {
+    printf("UNSURE, %lu ms\r\n", ms);
+    link_send_unsure();  // never a failed attempt (ADR 0002)
+    return;
+  }
+  if (slot == SECRET_NO_MATCH)
+  {
+    printf("NO MATCH, %lu ms\r\n", ms);
+    link_send_no_match();
+    return;
+  }
+  printf("MATCH %ld, %lu ms\r\n", (long)slot, ms);
+  link_send_match(slot);
+  if (relay_open(HAL_GetTick()))
   {
     printf("UNLOCK\r\n");
     link_send_unlock_ok();
   }
-#endif
+  else
+    link_send_unlock_fail();
 }
 /* USER CODE END 0 */
 
@@ -160,7 +152,7 @@ int main(void)
   link_init_uart(&huart1);
   HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
   next_sample = HAL_GetTick();
-  send_results();  // empty list: shows the board is up and ready
+  printf("READY, %u secret gestures\r\n", (unsigned)store_load(stored));
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -181,10 +173,7 @@ int main(void)
     case BUTTON_GESTURE:
       finish_gesture();
       break;
-    case BUTTON_DOUBLE_TAP:
-      result_count = 0;
-      printf("RESET\r\n");
-      break;
+    case BUTTON_DOUBLE_TAP:  // nothing to reset: one hold is one whole attempt
     case BUTTON_NONE:
       break;
     }
@@ -210,17 +199,17 @@ int main(void)
     if (button_held() && (int32_t)(HAL_GetTick() - next_sample) >= 0)
     {
       next_sample += SAMPLE_PERIOD_MS;
-      // Holds longer than the model's 2 s window keep only their start
+      // Holds longer than the 6 s a secret gesture may take keep only their start
       if (imu_read(&s) == 0)
       {
-        if (recorded < GESTURE_MODEL_SAMPLES)
+        if (recorded < SECRET_MAX_SAMPLES)
           recording[recorded++] = s;
         read_fails = 0;
       }
       else if (++read_fails >= MAX_READ_FAILS)
       {
         // The bus can stick at runtime too (a jumper pops out and back). imu_init() frees it
-        // and reapplies the settings. Only RESULTS lines are protocol; the rest is noise.
+        // and reapplies the settings.
         read_fails = 0;
         printf("imu reset, WHO_AM_I = 0x%02X\r\n", imu_init());
         next_sample = HAL_GetTick();  // recovery takes ~50-90 ms; don't burst to catch up

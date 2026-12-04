@@ -1,4 +1,4 @@
-/* Stands in for the generated network, whose runtime only exists for ARM. test_gesture.c implements these. */
+/* Stands in for the generated network, whose runtime only exists for ARM. test_secret.c implements these. */
 #ifndef NETWORK_H
 #define NETWORK_H
 

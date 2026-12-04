@@ -31,17 +31,21 @@ static void test_outgoing_messages(void)
   link_init(fake_tx);
 
   reset_tx();
-  link_send_gesture(0);
-  assert(strcmp(tx_capture, "GESTURE 0\n") == 0);
+  link_send_match(0);
+  assert(strcmp(tx_capture, "MATCH 0\n") == 0);
+
+  /* ADR 0008: slots only grow, so a high one is still a plain integer */
+  reset_tx();
+  link_send_match(2147483647);
+  assert(strcmp(tx_capture, "MATCH 2147483647\n") == 0);
 
   reset_tx();
-  link_send_gesture(12);
-  assert(strcmp(tx_capture, "GESTURE 12\n") == 0);
+  link_send_no_match();
+  assert(strcmp(tx_capture, "NO MATCH\n") == 0);
 
-  /* ADR 0001: -1 means unsure and must be transmitted as a plain integer */
   reset_tx();
-  link_send_gesture(-1);
-  assert(strcmp(tx_capture, "GESTURE -1\n") == 0);
+  link_send_unsure();
+  assert(strcmp(tx_capture, "UNSURE\n") == 0);
 
   reset_tx();
   link_send_unlock_ok();

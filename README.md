@@ -51,9 +51,9 @@ the on-board ST-LINK.
 
 | Build configuration | Firmware |
 |---------------------|----------|
-| Debug, Release | the lock; for now any gesture the model is sure of opens it for 3 s (`UNLOCK_ON_ANY_GESTURE` in `main.c`) |
+| Debug, Release | the lock: a secret gesture stored in flash opens it for 3 s, and each hold is reported as `MATCH <slot>`, `NO MATCH` or `UNSURE` |
 | Collect | streams samples and the button for `ml/collect.py` |
-| GestureTest | hold, gesture, release: prints the gesture ID and how long the model took |
+| GestureTest | enrols secret gestures from five holds, then reads each hold: prints the answer and how long it took, and a match opens the relay. Commands on the ST-LINK serial port are listed in `tool_gesture_test.c` |
 | HwTest | no model: a button click opens the relay for 3 s, and the gyro and button are printed |
 
 Each configuration builds into its own folder (`Debug/`, `Collect/`, ...), so the debug launch

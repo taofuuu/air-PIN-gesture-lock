@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    network.c
   * @author  AST Embedded Analytics Research Platform
-  * @date    2026-11-05T20:46:31+0700
+  * @date    2026-12-04T12:30:53+0700
   * @brief   AI Tool Automatic Code Generator for Embedded NN computing
   ******************************************************************************
   * @attention
@@ -35,14 +35,14 @@
 #define AI_NET_OBJ_INSTANCE g_network
  
 #undef AI_NETWORK_MODEL_SIGNATURE
-#define AI_NETWORK_MODEL_SIGNATURE     "0x11330105527c5e0a0c524eec5543b578"
+#define AI_NETWORK_MODEL_SIGNATURE     "0x28546df335efb0cb4f96c6ea0a2f388b"
 
 #ifndef AI_TOOLS_REVISION_ID
 #define AI_TOOLS_REVISION_ID     ""
 #endif
 
 #undef AI_TOOLS_DATE_TIME
-#define AI_TOOLS_DATE_TIME   "2026-11-05T20:46:31+0700"
+#define AI_TOOLS_DATE_TIME   "2026-12-04T12:30:53+0700"
 
 #undef AI_TOOLS_COMPILE_TIME
 #define AI_TOOLS_COMPILE_TIME    __DATE__ " " __TIME__
@@ -58,268 +58,251 @@ static ai_ptr g_network_weights_map[1] = AI_C_ARRAY_INIT;
 /**  Array declarations section  **********************************************/
 /* Array#0 */
 AI_ARRAY_OBJ_DECLARE(
-  imu_output_array, AI_ARRAY_FORMAT_FLOAT|AI_FMT_FLAG_IS_IO,
-  NULL, NULL, 1200, AI_STATIC)
+  tip_path_output_array, AI_ARRAY_FORMAT_FLOAT|AI_FMT_FLAG_IS_IO,
+  NULL, NULL, 256, AI_STATIC)
 
 /* Array#1 */
 AI_ARRAY_OBJ_DECLARE(
-  imu_Transpose_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 1200, AI_STATIC)
+  tip_path_Transpose_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 256, AI_STATIC)
 
 /* Array#2 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 1600, AI_STATIC)
+  _0_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 1024, AI_STATIC)
 
 /* Array#3 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_1_Relu_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 1600, AI_STATIC)
+  _1_Relu_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 1024, AI_STATIC)
 
 /* Array#4 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 1600, AI_STATIC)
+  _2_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 1024, AI_STATIC)
 
 /* Array#5 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_3_Relu_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 1600, AI_STATIC)
+  _3_Relu_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 1024, AI_STATIC)
 
 /* Array#6 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 800, AI_STATIC)
+  _4_Conv_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 128, AI_STATIC)
 
 /* Array#7 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_5_Relu_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 800, AI_STATIC)
+  description_output_array, AI_ARRAY_FORMAT_FLOAT|AI_FMT_FLAG_IS_IO,
+  NULL, NULL, 32, AI_STATIC)
 
 /* Array#8 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_6_MaxPool_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 32, AI_STATIC)
+  _0_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 224, AI_STATIC)
 
 /* Array#9 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_output_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 4, AI_STATIC)
+  _0_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 16, AI_STATIC)
 
 /* Array#10 */
 AI_ARRAY_OBJ_DECLARE(
-  confidence_output_array, AI_ARRAY_FORMAT_FLOAT|AI_FMT_FLAG_IS_IO,
-  NULL, NULL, 4, AI_STATIC)
+  _2_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 2560, AI_STATIC)
 
 /* Array#11 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 672, AI_STATIC)
+  _2_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 32, AI_STATIC)
 
 /* Array#12 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 16, AI_STATIC)
+  _4_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 3072, AI_STATIC)
 
 /* Array#13 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 2560, AI_STATIC)
+  _4_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 32, AI_STATIC)
 
 /* Array#14 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 32, AI_STATIC)
+  description_weights_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 4096, AI_STATIC)
 
 /* Array#15 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 3072, AI_STATIC)
+  description_bias_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 32, AI_STATIC)
 
 /* Array#16 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 32, AI_STATIC)
+  _0_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 14, AI_STATIC)
 
 /* Array#17 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_weights_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 128, AI_STATIC)
+  _2_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 80, AI_STATIC)
 
 /* Array#18 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_bias_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 4, AI_STATIC)
+  _4_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 96, AI_STATIC)
 
 /* Array#19 */
 AI_ARRAY_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 42, AI_STATIC)
-
-/* Array#20 */
-AI_ARRAY_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 80, AI_STATIC)
-
-/* Array#21 */
-AI_ARRAY_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_scratch0_array, AI_ARRAY_FORMAT_FLOAT,
-  NULL, NULL, 96, AI_STATIC)
+  _4_Conv_output_0_scratch1_array, AI_ARRAY_FORMAT_FLOAT,
+  NULL, NULL, 128, AI_STATIC)
 
 /**  Tensor declarations section  *********************************************/
 /* Tensor #0 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_bias, AI_STATIC,
+  _0_Conv_output_0_bias, AI_STATIC,
   0, 0x0,
   AI_SHAPE_INIT(4, 1, 16, 1, 1), AI_STRIDE_INIT(4, 4, 4, 64, 64),
-  1, &_0_0_0_Conv_output_0_bias_array, NULL)
+  1, &_0_Conv_output_0_bias_array, NULL)
 
 /* Tensor #1 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_output, AI_STATIC,
+  _0_Conv_output_0_output, AI_STATIC,
   1, 0x0,
-  AI_SHAPE_INIT(4, 1, 16, 1, 100), AI_STRIDE_INIT(4, 4, 4, 64, 64),
-  1, &_0_0_0_Conv_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 16, 1, 64), AI_STRIDE_INIT(4, 4, 4, 64, 64),
+  1, &_0_Conv_output_0_output_array, NULL)
 
 /* Tensor #2 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_scratch0, AI_STATIC,
+  _0_Conv_output_0_scratch0, AI_STATIC,
   2, 0x0,
-  AI_SHAPE_INIT(4, 1, 6, 1, 7), AI_STRIDE_INIT(4, 4, 4, 24, 24),
-  1, &_0_0_0_Conv_output_0_scratch0_array, NULL)
+  AI_SHAPE_INIT(4, 1, 2, 1, 7), AI_STRIDE_INIT(4, 4, 4, 8, 8),
+  1, &_0_Conv_output_0_scratch0_array, NULL)
 
 /* Tensor #3 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_weights, AI_STATIC,
+  _0_Conv_output_0_weights, AI_STATIC,
   3, 0x0,
-  AI_SHAPE_INIT(4, 6, 1, 7, 16), AI_STRIDE_INIT(4, 4, 24, 384, 384),
-  1, &_0_0_0_Conv_output_0_weights_array, NULL)
+  AI_SHAPE_INIT(4, 2, 1, 7, 16), AI_STRIDE_INIT(4, 4, 8, 128, 128),
+  1, &_0_Conv_output_0_weights_array, NULL)
 
 /* Tensor #4 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_1_Relu_output_0_output, AI_STATIC,
+  _1_Relu_output_0_output, AI_STATIC,
   4, 0x0,
-  AI_SHAPE_INIT(4, 1, 16, 1, 100), AI_STRIDE_INIT(4, 4, 4, 64, 64),
-  1, &_0_0_1_Relu_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 16, 1, 64), AI_STRIDE_INIT(4, 4, 4, 64, 64),
+  1, &_1_Relu_output_0_output_array, NULL)
 
 /* Tensor #5 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_bias, AI_STATIC,
+  _2_Conv_output_0_bias, AI_STATIC,
   5, 0x0,
   AI_SHAPE_INIT(4, 1, 32, 1, 1), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_2_Conv_output_0_bias_array, NULL)
+  1, &_2_Conv_output_0_bias_array, NULL)
 
 /* Tensor #6 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_output, AI_STATIC,
+  _2_Conv_output_0_output, AI_STATIC,
   6, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 50), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_2_Conv_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 32), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &_2_Conv_output_0_output_array, NULL)
 
 /* Tensor #7 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_scratch0, AI_STATIC,
+  _2_Conv_output_0_scratch0, AI_STATIC,
   7, 0x0,
   AI_SHAPE_INIT(4, 1, 16, 1, 5), AI_STRIDE_INIT(4, 4, 4, 64, 64),
-  1, &_0_0_2_Conv_output_0_scratch0_array, NULL)
+  1, &_2_Conv_output_0_scratch0_array, NULL)
 
 /* Tensor #8 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_weights, AI_STATIC,
+  _2_Conv_output_0_weights, AI_STATIC,
   8, 0x0,
   AI_SHAPE_INIT(4, 16, 1, 5, 32), AI_STRIDE_INIT(4, 4, 64, 2048, 2048),
-  1, &_0_0_2_Conv_output_0_weights_array, NULL)
+  1, &_2_Conv_output_0_weights_array, NULL)
 
 /* Tensor #9 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_3_Relu_output_0_output, AI_STATIC,
+  _3_Relu_output_0_output, AI_STATIC,
   9, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 50), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_3_Relu_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 32), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &_3_Relu_output_0_output_array, NULL)
 
 /* Tensor #10 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_bias, AI_STATIC,
+  _4_Conv_output_0_bias, AI_STATIC,
   10, 0x0,
   AI_SHAPE_INIT(4, 1, 32, 1, 1), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_4_Conv_output_0_bias_array, NULL)
+  1, &_4_Conv_output_0_bias_array, NULL)
 
 /* Tensor #11 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_output, AI_STATIC,
+  _4_Conv_output_0_output, AI_STATIC,
   11, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 25), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_4_Conv_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 4), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &_4_Conv_output_0_output_array, NULL)
 
 /* Tensor #12 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_scratch0, AI_STATIC,
+  _4_Conv_output_0_output0, AI_STATIC,
   12, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 3), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_4_Conv_output_0_scratch0_array, NULL)
+  AI_SHAPE_INIT(4, 1, 128, 1, 1), AI_STRIDE_INIT(4, 4, 4, 512, 512),
+  1, &_4_Conv_output_0_output_array, NULL)
 
 /* Tensor #13 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_weights, AI_STATIC,
+  _4_Conv_output_0_scratch0, AI_STATIC,
   13, 0x0,
-  AI_SHAPE_INIT(4, 32, 1, 3, 32), AI_STRIDE_INIT(4, 4, 128, 4096, 4096),
-  1, &_0_0_4_Conv_output_0_weights_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 3), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &_4_Conv_output_0_scratch0_array, NULL)
 
 /* Tensor #14 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_5_Relu_output_0_output, AI_STATIC,
+  _4_Conv_output_0_scratch1, AI_STATIC,
   14, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 25), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_5_Relu_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 4), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &_4_Conv_output_0_scratch1_array, NULL)
 
 /* Tensor #15 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_6_MaxPool_output_0_output, AI_STATIC,
+  _4_Conv_output_0_weights, AI_STATIC,
   15, 0x0,
-  AI_SHAPE_INIT(4, 1, 32, 1, 1), AI_STRIDE_INIT(4, 4, 4, 128, 128),
-  1, &_0_0_6_MaxPool_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 32, 1, 3, 32), AI_STRIDE_INIT(4, 4, 128, 4096, 4096),
+  1, &_4_Conv_output_0_weights_array, NULL)
 
 /* Tensor #16 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_bias, AI_STATIC,
+  description_bias, AI_STATIC,
   16, 0x0,
-  AI_SHAPE_INIT(4, 1, 4, 1, 1), AI_STRIDE_INIT(4, 4, 4, 16, 16),
-  1, &_0_0_8_Gemm_output_0_bias_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 1), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &description_bias_array, NULL)
 
 /* Tensor #17 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_output, AI_STATIC,
+  description_output, AI_STATIC,
   17, 0x0,
-  AI_SHAPE_INIT(4, 1, 4, 1, 1), AI_STRIDE_INIT(4, 4, 4, 16, 16),
-  1, &_0_0_8_Gemm_output_0_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 32, 1, 1), AI_STRIDE_INIT(4, 4, 4, 128, 128),
+  1, &description_output_array, NULL)
 
 /* Tensor #18 */
 AI_TENSOR_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_weights, AI_STATIC,
+  description_weights, AI_STATIC,
   18, 0x0,
-  AI_SHAPE_INIT(4, 32, 4, 1, 1), AI_STRIDE_INIT(4, 4, 128, 512, 512),
-  1, &_0_0_8_Gemm_output_0_weights_array, NULL)
+  AI_SHAPE_INIT(4, 128, 32, 1, 1), AI_STRIDE_INIT(4, 4, 512, 16384, 16384),
+  1, &description_weights_array, NULL)
 
 /* Tensor #19 */
 AI_TENSOR_OBJ_DECLARE(
-  confidence_output, AI_STATIC,
+  tip_path_Transpose_output, AI_STATIC,
   19, 0x0,
-  AI_SHAPE_INIT(4, 1, 4, 1, 1), AI_STRIDE_INIT(4, 4, 4, 16, 16),
-  1, &confidence_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 2, 1, 128), AI_STRIDE_INIT(4, 4, 4, 8, 8),
+  1, &tip_path_Transpose_output_array, NULL)
 
 /* Tensor #20 */
 AI_TENSOR_OBJ_DECLARE(
-  imu_Transpose_output, AI_STATIC,
+  tip_path_output, AI_STATIC,
   20, 0x0,
-  AI_SHAPE_INIT(4, 1, 6, 1, 200), AI_STRIDE_INIT(4, 4, 4, 24, 24),
-  1, &imu_Transpose_output_array, NULL)
-
-/* Tensor #21 */
-AI_TENSOR_OBJ_DECLARE(
-  imu_output, AI_STATIC,
-  21, 0x0,
-  AI_SHAPE_INIT(4, 1, 200, 1, 6), AI_STRIDE_INIT(4, 4, 4, 800, 800),
-  1, &imu_output_array, NULL)
+  AI_SHAPE_INIT(4, 1, 128, 1, 2), AI_STRIDE_INIT(4, 4, 4, 512, 512),
+  1, &tip_path_output_array, NULL)
 
 
 
@@ -327,128 +310,80 @@ AI_TENSOR_OBJ_DECLARE(
 
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  confidence_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_8_Gemm_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &confidence_output),
-  AI_TENSOR_LIST_OBJ_EMPTY,
+  description_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_4_Conv_output_0_output0),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &description_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &description_weights, &description_bias),
   AI_TENSOR_LIST_OBJ_EMPTY
 )
 
 AI_LAYER_OBJ_DECLARE(
-  confidence_layer, 10,
-  SM_TYPE, 0x0, NULL,
-  sm, forward_sm,
-  &confidence_chain,
-  NULL, &confidence_layer, AI_STATIC, 
-  .nl_params = NULL, 
-  .axis = AI_SHAPE_CHANNEL, 
-)
-
-AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_6_MaxPool_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_8_Gemm_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_0_0_8_Gemm_output_0_weights, &_0_0_8_Gemm_output_0_bias),
-  AI_TENSOR_LIST_OBJ_EMPTY
-)
-
-AI_LAYER_OBJ_DECLARE(
-  _0_0_8_Gemm_output_0_layer, 9,
+  description_layer, 9,
   DENSE_TYPE, 0x0, NULL,
   dense, forward_dense,
-  &_0_0_8_Gemm_output_0_chain,
-  NULL, &confidence_layer, AI_STATIC, 
+  &description_chain,
+  NULL, &description_layer, AI_STATIC, 
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_6_MaxPool_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_5_Relu_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_6_MaxPool_output_0_output),
-  AI_TENSOR_LIST_OBJ_EMPTY,
-  AI_TENSOR_LIST_OBJ_EMPTY
+  _4_Conv_output_0_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_3_Relu_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_4_Conv_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_4_Conv_output_0_weights, &_4_Conv_output_0_bias, NULL),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_4_Conv_output_0_scratch0, &_4_Conv_output_0_scratch1)
 )
 
 AI_LAYER_OBJ_DECLARE(
-  _0_0_6_MaxPool_output_0_layer, 7,
-  POOL_TYPE, 0x0, NULL,
-  pool, forward_mp,
-  &_0_0_6_MaxPool_output_0_chain,
-  NULL, &_0_0_8_Gemm_output_0_layer, AI_STATIC, 
-  .pool_size = AI_SHAPE_2D_INIT(1, 25), 
-  .pool_stride = AI_SHAPE_2D_INIT(1, 25), 
-  .pool_pad = AI_SHAPE_INIT(4, 0, 0, 0, 0), 
-)
-
-AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_5_Relu_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_4_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_5_Relu_output_0_output),
-  AI_TENSOR_LIST_OBJ_EMPTY,
-  AI_TENSOR_LIST_OBJ_EMPTY
-)
-
-AI_LAYER_OBJ_DECLARE(
-  _0_0_5_Relu_output_0_layer, 6,
-  NL_TYPE, 0x0, NULL,
-  nl, forward_relu,
-  &_0_0_5_Relu_output_0_chain,
-  NULL, &_0_0_6_MaxPool_output_0_layer, AI_STATIC, 
-  .nl_params = NULL, 
-)
-
-AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_3_Relu_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_4_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_0_0_4_Conv_output_0_weights, &_0_0_4_Conv_output_0_bias, NULL),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_0_0_4_Conv_output_0_scratch0, NULL)
-)
-
-AI_LAYER_OBJ_DECLARE(
-  _0_0_4_Conv_output_0_layer, 5,
-  CONV2D_TYPE, 0x0, NULL,
-  conv2d, forward_conv2d_if32of32wf32,
-  &_0_0_4_Conv_output_0_chain,
-  NULL, &_0_0_5_Relu_output_0_layer, AI_STATIC, 
+  _4_Conv_output_0_layer, 7,
+  OPTIMIZED_CONV2D_TYPE, 0x0, NULL,
+  conv2d_nl_pool, forward_conv2d_if32of32wf32_nl_pool,
+  &_4_Conv_output_0_chain,
+  NULL, &description_layer, AI_STATIC, 
   .groups = 1, 
+  .nl_params = NULL, 
+  .nl_func = AI_HANDLE_PTR(forward_lite_nl_relu_if32of32), 
   .filter_stride = AI_SHAPE_2D_INIT(1, 2), 
   .dilation = AI_SHAPE_2D_INIT(1, 1), 
   .filter_pad = AI_SHAPE_INIT(4, 1, 0, 1, 0), 
+  .pool_size = AI_SHAPE_2D_INIT(1, 4), 
+  .pool_stride = AI_SHAPE_2D_INIT(1, 4), 
+  .pool_pad = AI_SHAPE_INIT(4, 0, 0, 0, 0), 
+  .pool_func = AI_HANDLE_PTR(pool_func_mp_array_f32), 
   .in_ch_format = AI_LAYER_FORMAT_CHANNEL_LAST_SAME, 
   .out_ch_format = AI_LAYER_FORMAT_CHANNEL_LAST_VALID, 
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_3_Relu_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_2_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_3_Relu_output_0_output),
+  _3_Relu_output_0_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_2_Conv_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_3_Relu_output_0_output),
   AI_TENSOR_LIST_OBJ_EMPTY,
   AI_TENSOR_LIST_OBJ_EMPTY
 )
 
 AI_LAYER_OBJ_DECLARE(
-  _0_0_3_Relu_output_0_layer, 4,
+  _3_Relu_output_0_layer, 4,
   NL_TYPE, 0x0, NULL,
   nl, forward_relu,
-  &_0_0_3_Relu_output_0_chain,
-  NULL, &_0_0_4_Conv_output_0_layer, AI_STATIC, 
+  &_3_Relu_output_0_chain,
+  NULL, &_4_Conv_output_0_layer, AI_STATIC, 
   .nl_params = NULL, 
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_1_Relu_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_2_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_0_0_2_Conv_output_0_weights, &_0_0_2_Conv_output_0_bias, NULL),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_0_0_2_Conv_output_0_scratch0, NULL)
+  _2_Conv_output_0_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_1_Relu_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_2_Conv_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_2_Conv_output_0_weights, &_2_Conv_output_0_bias, NULL),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_2_Conv_output_0_scratch0, NULL)
 )
 
 AI_LAYER_OBJ_DECLARE(
-  _0_0_2_Conv_output_0_layer, 3,
+  _2_Conv_output_0_layer, 3,
   CONV2D_TYPE, 0x0, NULL,
   conv2d, forward_conv2d_if32of32wf32,
-  &_0_0_2_Conv_output_0_chain,
-  NULL, &_0_0_3_Relu_output_0_layer, AI_STATIC, 
+  &_2_Conv_output_0_chain,
+  NULL, &_3_Relu_output_0_layer, AI_STATIC, 
   .groups = 1, 
   .filter_stride = AI_SHAPE_2D_INIT(1, 2), 
   .dilation = AI_SHAPE_2D_INIT(1, 1), 
@@ -458,36 +393,36 @@ AI_LAYER_OBJ_DECLARE(
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_1_Relu_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_0_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_1_Relu_output_0_output),
+  _1_Relu_output_0_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_Conv_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_1_Relu_output_0_output),
   AI_TENSOR_LIST_OBJ_EMPTY,
   AI_TENSOR_LIST_OBJ_EMPTY
 )
 
 AI_LAYER_OBJ_DECLARE(
-  _0_0_1_Relu_output_0_layer, 2,
+  _1_Relu_output_0_layer, 2,
   NL_TYPE, 0x0, NULL,
   nl, forward_relu,
-  &_0_0_1_Relu_output_0_chain,
-  NULL, &_0_0_2_Conv_output_0_layer, AI_STATIC, 
+  &_1_Relu_output_0_chain,
+  NULL, &_2_Conv_output_0_layer, AI_STATIC, 
   .nl_params = NULL, 
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &imu_Transpose_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_0_0_Conv_output_0_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_0_0_0_Conv_output_0_weights, &_0_0_0_Conv_output_0_bias, NULL),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_0_0_0_Conv_output_0_scratch0, NULL)
+  _0_Conv_output_0_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &tip_path_Transpose_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &_0_Conv_output_0_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 3, &_0_Conv_output_0_weights, &_0_Conv_output_0_bias, NULL),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 2, &_0_Conv_output_0_scratch0, NULL)
 )
 
 AI_LAYER_OBJ_DECLARE(
-  _0_0_0_Conv_output_0_layer, 1,
+  _0_Conv_output_0_layer, 1,
   CONV2D_TYPE, 0x0, NULL,
   conv2d, forward_conv2d_if32of32wf32,
-  &_0_0_0_Conv_output_0_chain,
-  NULL, &_0_0_1_Relu_output_0_layer, AI_STATIC, 
+  &_0_Conv_output_0_chain,
+  NULL, &_1_Relu_output_0_layer, AI_STATIC, 
   .groups = 1, 
   .filter_stride = AI_SHAPE_2D_INIT(1, 2), 
   .dilation = AI_SHAPE_2D_INIT(1, 1), 
@@ -497,19 +432,19 @@ AI_LAYER_OBJ_DECLARE(
 )
 
 AI_TENSOR_CHAIN_OBJ_DECLARE(
-  imu_Transpose_chain, AI_STATIC_CONST, 4,
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &imu_output),
-  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &imu_Transpose_output),
+  tip_path_Transpose_chain, AI_STATIC_CONST, 4,
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &tip_path_output),
+  AI_TENSOR_LIST_OBJ_INIT(AI_FLAG_NONE, 1, &tip_path_Transpose_output),
   AI_TENSOR_LIST_OBJ_EMPTY,
   AI_TENSOR_LIST_OBJ_EMPTY
 )
 
 AI_LAYER_OBJ_DECLARE(
-  imu_Transpose_layer, 2,
+  tip_path_Transpose_layer, 2,
   TRANSPOSE_TYPE, 0x0, NULL,
   transpose, forward_transpose,
-  &imu_Transpose_chain,
-  NULL, &_0_0_0_Conv_output_0_layer, AI_STATIC, 
+  &tip_path_Transpose_chain,
+  NULL, &_0_Conv_output_0_layer, AI_STATIC, 
   .out_mapping = AI_SHAPE_INIT(6, AI_SHAPE_IN_CHANNEL, AI_SHAPE_HEIGHT, AI_SHAPE_WIDTH, AI_SHAPE_CHANNEL, AI_SHAPE_DEPTH, AI_SHAPE_EXTENSION), 
 )
 
@@ -519,14 +454,14 @@ AI_LAYER_OBJ_DECLARE(
 AI_NETWORK_OBJ_DECLARE(
   AI_NET_OBJ_INSTANCE, AI_STATIC,
   AI_BUFFER_INIT(AI_FLAG_NONE,  AI_BUFFER_FORMAT_U8,
-    AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 26064, 1, 1),
-    26064, NULL, NULL),
+    AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 40256, 1, 1),
+    40256, NULL, NULL),
   AI_BUFFER_INIT(AI_FLAG_NONE,  AI_BUFFER_FORMAT_U8,
-    AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 9600, 1, 1),
-    9600, NULL, NULL),
-  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_IN_NUM, &imu_output),
-  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_OUT_NUM, &confidence_output),
-  &imu_Transpose_layer, 0xe41d0fbd, NULL)
+    AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 5248, 1, 1),
+    5248, NULL, NULL),
+  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_IN_NUM, &tip_path_output),
+  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_OUT_NUM, &description_output),
+  &tip_path_Transpose_layer, 0xcef2f95b, NULL)
 
 #else
 
@@ -535,18 +470,18 @@ AI_NETWORK_OBJ_DECLARE(
   AI_BUFFER_ARRAY_OBJ_INIT_STATIC(
   	AI_FLAG_NONE, 1,
     AI_BUFFER_INIT(AI_FLAG_NONE,  AI_BUFFER_FORMAT_U8,
-      AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 26064, 1, 1),
-      26064, NULL, NULL)
+      AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 40256, 1, 1),
+      40256, NULL, NULL)
   ),
   AI_BUFFER_ARRAY_OBJ_INIT_STATIC(
   	AI_FLAG_NONE, 1,
     AI_BUFFER_INIT(AI_FLAG_NONE,  AI_BUFFER_FORMAT_U8,
-      AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 9600, 1, 1),
-      9600, NULL, NULL)
+      AI_BUFFER_SHAPE_INIT(AI_SHAPE_BCWH, 4, 1, 5248, 1, 1),
+      5248, NULL, NULL)
   ),
-  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_IN_NUM, &imu_output),
-  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_OUT_NUM, &confidence_output),
-  &imu_Transpose_layer, 0xe41d0fbd, NULL)
+  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_IN_NUM, &tip_path_output),
+  AI_TENSOR_LIST_IO_OBJ_INIT(AI_FLAG_NONE, AI_NETWORK_OUT_NUM, &description_output),
+  &tip_path_Transpose_layer, 0xcef2f95b, NULL)
 
 #endif	/*(AI_TOOLS_API_VERSION < AI_TOOLS_API_VERSION_1_5)*/
 
@@ -562,34 +497,30 @@ ai_bool network_configure_activations(
   if (ai_platform_get_activations_map(g_network_activations_map, 1, params)) {
     /* Updating activations (byte) offsets */
     
-    imu_output_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    imu_output_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
-    imu_Transpose_output_array.data = AI_PTR(g_network_activations_map[0] + 4800);
-    imu_Transpose_output_array.data_start = AI_PTR(g_network_activations_map[0] + 4800);
-    _0_0_0_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_0_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_0_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 2968);
-    _0_0_0_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 2968);
-    _0_0_1_Relu_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 2968);
-    _0_0_1_Relu_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 2968);
-    _0_0_2_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_2_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_2_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 2520);
-    _0_0_2_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 2520);
-    _0_0_3_Relu_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 2520);
-    _0_0_3_Relu_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 2520);
-    _0_0_4_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_4_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_4_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 2264);
-    _0_0_4_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 2264);
-    _0_0_5_Relu_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 5464);
-    _0_0_5_Relu_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 5464);
-    _0_0_6_MaxPool_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_6_MaxPool_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
-    _0_0_8_Gemm_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 128);
-    _0_0_8_Gemm_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 128);
-    confidence_output_array.data = AI_PTR(g_network_activations_map[0] + 0);
-    confidence_output_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
+    tip_path_output_array.data = AI_PTR(g_network_activations_map[0] + 3000);
+    tip_path_output_array.data_start = AI_PTR(g_network_activations_map[0] + 3000);
+    tip_path_Transpose_output_array.data = AI_PTR(g_network_activations_map[0] + 4024);
+    tip_path_Transpose_output_array.data_start = AI_PTR(g_network_activations_map[0] + 4024);
+    _0_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 5048);
+    _0_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 5048);
+    _0_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 704);
+    _0_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 704);
+    _1_Relu_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 704);
+    _1_Relu_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 704);
+    _2_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 4800);
+    _2_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 4800);
+    _2_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 256);
+    _2_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 256);
+    _3_Relu_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 256);
+    _3_Relu_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 256);
+    _4_Conv_output_0_scratch0_array.data = AI_PTR(g_network_activations_map[0] + 4352);
+    _4_Conv_output_0_scratch0_array.data_start = AI_PTR(g_network_activations_map[0] + 4352);
+    _4_Conv_output_0_scratch1_array.data = AI_PTR(g_network_activations_map[0] + 4736);
+    _4_Conv_output_0_scratch1_array.data_start = AI_PTR(g_network_activations_map[0] + 4736);
+    _4_Conv_output_0_output_array.data = AI_PTR(g_network_activations_map[0] + 0);
+    _4_Conv_output_0_output_array.data_start = AI_PTR(g_network_activations_map[0] + 0);
+    description_output_array.data = AI_PTR(g_network_activations_map[0] + 512);
+    description_output_array.data_start = AI_PTR(g_network_activations_map[0] + 512);
     return true;
   }
   AI_ERROR_TRAP(net_ctx, INIT_FAILED, NETWORK_ACTIVATIONS);
@@ -609,30 +540,30 @@ ai_bool network_configure_weights(
   if (ai_platform_get_weights_map(g_network_weights_map, 1, params)) {
     /* Updating weights (byte) offsets */
     
-    _0_0_0_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_0_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 0);
-    _0_0_0_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 0);
-    _0_0_0_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_0_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 2688);
-    _0_0_0_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 2688);
-    _0_0_2_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_2_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 2752);
-    _0_0_2_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 2752);
-    _0_0_2_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_2_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 12992);
-    _0_0_2_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 12992);
-    _0_0_4_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_4_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 13120);
-    _0_0_4_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 13120);
-    _0_0_4_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_4_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 25408);
-    _0_0_4_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 25408);
-    _0_0_8_Gemm_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_8_Gemm_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 25536);
-    _0_0_8_Gemm_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 25536);
-    _0_0_8_Gemm_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
-    _0_0_8_Gemm_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 26048);
-    _0_0_8_Gemm_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 26048);
+    _0_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
+    _0_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 0);
+    _0_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 0);
+    _0_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
+    _0_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 896);
+    _0_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 896);
+    _2_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
+    _2_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 960);
+    _2_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 960);
+    _2_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
+    _2_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 11200);
+    _2_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 11200);
+    _4_Conv_output_0_weights_array.format |= AI_FMT_FLAG_CONST;
+    _4_Conv_output_0_weights_array.data = AI_PTR(g_network_weights_map[0] + 11328);
+    _4_Conv_output_0_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 11328);
+    _4_Conv_output_0_bias_array.format |= AI_FMT_FLAG_CONST;
+    _4_Conv_output_0_bias_array.data = AI_PTR(g_network_weights_map[0] + 23616);
+    _4_Conv_output_0_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 23616);
+    description_weights_array.format |= AI_FMT_FLAG_CONST;
+    description_weights_array.data = AI_PTR(g_network_weights_map[0] + 23744);
+    description_weights_array.data_start = AI_PTR(g_network_weights_map[0] + 23744);
+    description_bias_array.format |= AI_FMT_FLAG_CONST;
+    description_bias_array.data = AI_PTR(g_network_weights_map[0] + 40128);
+    description_bias_array.data_start = AI_PTR(g_network_weights_map[0] + 40128);
     return true;
   }
   AI_ERROR_TRAP(net_ctx, INIT_FAILED, NETWORK_WEIGHTS);
@@ -671,7 +602,7 @@ ai_bool ai_network_get_info(
       .api_version            = ai_platform_api_get_version(),
       .interface_api_version  = ai_platform_interface_api_get_version(),
       
-      .n_macc            = 277672,
+      .n_macc            = 152816,
       .n_inputs          = 0,
       .inputs            = NULL,
       .n_outputs         = 0,
@@ -679,7 +610,7 @@ ai_bool ai_network_get_info(
       .params            = AI_STRUCT_INIT,
       .activations       = AI_STRUCT_INIT,
       .n_nodes           = 0,
-      .signature         = 0xe41d0fbd,
+      .signature         = 0xcef2f95b,
     };
 
     if (!ai_platform_api_get_network_report(network, &r)) return false;
@@ -718,7 +649,7 @@ ai_bool ai_network_get_report(
       .api_version            = ai_platform_api_get_version(),
       .interface_api_version  = ai_platform_interface_api_get_version(),
       
-      .n_macc            = 277672,
+      .n_macc            = 152816,
       .n_inputs          = 0,
       .inputs            = NULL,
       .n_outputs         = 0,
@@ -727,7 +658,7 @@ ai_bool ai_network_get_report(
       .map_weights       = AI_STRUCT_INIT,
       .map_activations   = AI_STRUCT_INIT,
       .n_nodes           = 0,
-      .signature         = 0xe41d0fbd,
+      .signature         = 0xcef2f95b,
     };
 
     if (!ai_platform_api_get_network_report(network, &r)) return false;

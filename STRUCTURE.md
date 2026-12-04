@@ -29,17 +29,17 @@ air-PIN-gesture-lock/
 ├── firmware/
 │   ├── stm32/                STM32CubeIDE project, NUCLEO-F411RE          shared
 │   │   ├── *.ioc             CubeMX pins and peripherals                 shared
-│   │   ├── test/             PC unit tests (gesture, button, relay, link)
+│   │   ├── test/             PC unit tests (secret, store, button, relay, link)
 │   │   └── Core/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
 │   │       └── Src/
 │   │           ├── main.c    init, button, relay, calls the modules      shared
 │   │           ├── imu.c     MPU-6050 driver                             shared
-│   │           ├── button.c  KY-004: hold = gesture, double tap = clear  shared
+│   │           ├── button.c  KY-004: hold = gesture                     shared
 │   │           ├── relay.c   KY-019: one timed unlock pulse, cooldown    shared
-│   │           ├── gesture.c runs the trained model on a recording       ML
-│   │           ├── pin.c     gesture sequence -> PIN check               PIN mapping
+│   │           ├── secret.c  ml/lock.py's enrol and read, with the network ML
+│   │           ├── store.c   secret gestures in flash, one per slot      ML
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
 │   │           └── tool_*.c  bench firmware, one per build configuration (tool.h)
 │   └── esp32/                ESP32 UART <-> MQTT bridge                  ESP32
@@ -65,8 +65,9 @@ air-PIN-gesture-lock/
     ├── train.py              trains, evaluates and exports the four-stroke classifier
     ├── data/                 one folder per gesture, one CSV per recording;
     │                         folders starting with _ are for evaluation only
-    └── model/                exported models: gesture_model.* that gesture.c is generated from, and
-                              secret_gesture_model.* with the lock's limits and common shapes
+    └── model/                exported models: gesture_model.* of the four-stroke classifier, and
+                              secret_gesture_model.* that Core/AI is generated from, with the
+                              lock's limits and common shapes
 ```
 
 The model runs on the STM32 because the sensor is wired there. Code generated from
@@ -84,37 +85,41 @@ typedef struct { int16_t ax, ay, az, gx, gy, gz; } imu_sample_t;  // raw MPU-605
 Sample rate and full-scale ranges are fixed in `imu.c`. Training data must be recorded with
 the same settings, so changing them means re-recording.
 
-**2. ML to PIN mapping** (`gesture.h`)
+**2. ML to main** (`secret.h`)
 
 ```c
-typedef enum { GESTURE_UP, GESTURE_DOWN, GESTURE_LEFT, GESTURE_RIGHT, GESTURE_COUNT } gesture_t;
-int gesture_classify(const imu_sample_t *samples, size_t n);  // gesture_t, or -1 if unsure
+int secret_describe(const imu_sample_t *samples, size_t n, float description[32]);  // 0, or SECRET_UNSURE
+secret_enrol_t secret_enrol(const float tries[5][32], float secret[32], int *try_number);
+int secret_read(const imu_sample_t *samples, size_t n, const secret_gesture_t *stored, size_t count);
 ```
 
 One button hold = one gesture: recording starts when the button is pressed and stops when it
-is released. That saves the model from having to find where one gesture ends and the next begins.
+is released, and only its first 6 s are kept. That saves the model from having to find where one
+gesture ends and the next begins.
 
-A gesture ID is a plain int: PIN mapping and the dashboard store and compare it, and never assume
-how many gestures there are or which ID is which. `-1` means unsure and every caller handles it.
-These two rules let the model be swapped without touching the other parts
-([ADR 0001](docs/adr/0001-classifier-first-embedding-later.md)).
+`secret_read()` gives the slot of the secret gesture that matched, `SECRET_NO_MATCH` or
+`SECRET_UNSURE`, and main reports it on interface 4. A slot is a plain int that only the dashboard
+maps to a user ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Unsure is never a
+failed attempt and every caller handles it
+([ADR 0002](docs/adr/0002-unsure-gestures-are-never-pin-input.md)). These are `ml/lock.py`'s enrol
+and read with the network backend, and `test/test_secret.c` checks they answer as it does.
 
-**3. PIN mapping to main** (`pin.h`)
+**3. Store to main** (`store.h`)
 
 ```c
-typedef enum { PIN_INCOMPLETE, PIN_OK, PIN_WRONG } pin_result_t;
-void pin_reset(void);
-pin_result_t pin_add(int gesture);  // main energises the relay on PIN_OK
+int store_add(const secret_gesture_t *gesture);  // replaces any its slot had
+int store_erase(int32_t slot);                   // FORGET <slot>
+int store_erase_all(void);                       // before a rebuild
+size_t store_load(secret_gesture_t out[STORE_MAX_SLOTS]);
 ```
 
-A `-1` from `gesture_classify()` is never stored in a PIN and never fills a slot; on entry it is
-neither a digit nor a wrong digit, and the user is asked to repeat
-([ADR 0002](docs/adr/0002-unsure-gestures-are-never-pin-input.md)).
+Up to 16 secret gestures, one per slot, in the last flash sector, so they survive a power cycle.
+With none stored, the lock opens for nobody but a remote `OPEN`.
 
 **4. STM32 to ESP32** (`link.h`, UART 115200 8N1, one text line per message)
 
 ```
-STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock)
+STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock, no longer built)
                  MATCH <slot>    NO MATCH     UNSURE         (secret gestures)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
                  FORGET <slot>   (that slot's user was deleted)
@@ -125,8 +130,8 @@ Either way:      REC <slot> <take> <rows> ... END <crc32>    REC OK / REC FAIL  
 `MATCH <slot>`, `NO MATCH` or `UNSURE` instead: a no match is a failed attempt and an unsure is not,
 so they stay separate lines. A slot is a small plain int that only the dashboard's database maps to a
 user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
-([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Both vocabularies coexist until
-the four-stroke lock is removed.
+([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). The board no longer builds the
+four-stroke lock, so it only sends `GESTURE <id>` from older firmware.
 
 After a `MATCH <slot>` the lock tries the relay and sends `UNLOCK OK` or `UNLOCK FAIL`. `NO MATCH` and
 `UNSURE` are not followed by an unlock line. Since `wand/events` can lose any line (interface 5), the
@@ -231,7 +236,8 @@ own device token, never a user session
   request. Delete the branch once it is merged.
 - Everything lives on `main`. Firmware for testing one part on its own is a `tool_*.c` file with
   its own build configuration (see `tool.h`), never a branch: Debug and Release build the lock,
-  Collect feeds `ml/collect.py`, GestureTest times the model, HwTest opens the relay on a click.
+  Collect feeds `ml/collect.py`, GestureTest enrols and reads secret gestures, HwTest opens the
+  relay on a click.
 - Edit only your own files. Shared files (`main.c`, `imu.c`, `*.ioc`, headers in `Inc/`)
   change in small PRs that the others review.
 - In CubeMX-generated files, write code only between `/* USER CODE BEGIN */` and

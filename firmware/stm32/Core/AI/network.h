@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file    network.h
   * @author  AST Embedded Analytics Research Platform
-  * @date    2026-11-05T20:46:31+0700
+  * @date    2026-12-04T12:30:53+0700
   * @brief   AI Tool Automatic Code Generator for Embedded NN computing
   ******************************************************************************
   * @attention
@@ -23,7 +23,7 @@
 
 /******************************************************************************/
 #define AI_NETWORK_MODEL_NAME          "network"
-#define AI_NETWORK_ORIGIN_MODEL_NAME   "gesture_model"
+#define AI_NETWORK_ORIGIN_MODEL_NAME   "secret_gesture_model"
 
 /******************************************************************************/
 #define AI_NETWORK_ACTIVATIONS_ALIGNMENT   (4)
@@ -44,10 +44,10 @@ AI_DEPRECATED
   AI_NETWORK_IN_1_SIZE_BYTES, \
 }
 #define AI_NETWORK_IN_1_FORMAT      (AI_BUFFER_FORMAT_FLOAT)
-#define AI_NETWORK_IN_1_HEIGHT      (200)
-#define AI_NETWORK_IN_1_CHANNEL     (6)
-#define AI_NETWORK_IN_1_SIZE        (1200)
-#define AI_NETWORK_IN_1_SIZE_BYTES  (4800)
+#define AI_NETWORK_IN_1_HEIGHT      (128)
+#define AI_NETWORK_IN_1_CHANNEL     (2)
+#define AI_NETWORK_IN_1_SIZE        (256)
+#define AI_NETWORK_IN_1_SIZE_BYTES  (1024)
 
 /******************************************************************************/
 #define AI_NETWORK_OUT_NUM       (1)
@@ -63,12 +63,12 @@ AI_DEPRECATED
   AI_NETWORK_OUT_1_SIZE_BYTES, \
 }
 #define AI_NETWORK_OUT_1_FORMAT      (AI_BUFFER_FORMAT_FLOAT)
-#define AI_NETWORK_OUT_1_CHANNEL     (4)
-#define AI_NETWORK_OUT_1_SIZE        (4)
-#define AI_NETWORK_OUT_1_SIZE_BYTES  (16)
+#define AI_NETWORK_OUT_1_CHANNEL     (32)
+#define AI_NETWORK_OUT_1_SIZE        (32)
+#define AI_NETWORK_OUT_1_SIZE_BYTES  (128)
 
 /******************************************************************************/
-#define AI_NETWORK_N_NODES (10)
+#define AI_NETWORK_N_NODES (7)
 
 
 AI_API_DECLARE_BEGIN

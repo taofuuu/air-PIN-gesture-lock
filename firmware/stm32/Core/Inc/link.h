@@ -1,7 +1,9 @@
 /* STM32 <-> ESP32 UART link protocol (STRUCTURE.md interface 4, 115200 8N1).
  *
  * Line-oriented text messages (one line per message, '\n' terminated):
- *   STM32 -> ESP32:  GESTURE <id>    (plain int; -1 means unsure, per ADR 0001)
+ *   STM32 -> ESP32:  MATCH <slot>    (plain int; the slot whose secret gesture opened, ADR 0008)
+ *                    NO MATCH        (a failed attempt)
+ *                    UNSURE          (junk, never a failed attempt)
  *                    UNLOCK OK
  *                    UNLOCK FAIL
  *   ESP32 -> STM32:  OPEN            (remote unlock command from the dashboard)
@@ -29,7 +31,9 @@ void link_init(link_tx_fn tx_fn);
 void link_rx_reset(void);
 
 /* Transmits one protocol line to the ESP32. */
-void link_send_gesture(int gesture_id);
+void link_send_match(int32_t slot);
+void link_send_no_match(void);
+void link_send_unsure(void);
 void link_send_unlock_ok(void);
 void link_send_unlock_fail(void);
 

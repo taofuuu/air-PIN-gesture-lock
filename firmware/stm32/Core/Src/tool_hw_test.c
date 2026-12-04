@@ -1,5 +1,5 @@
 /* HwTest build configuration: the lock without the model. One button click opens the relay for
- * RELAY_OPEN_MS where the lock would classify gestures and check the PIN. Prints the gyro, the
+ * RELAY_OPEN_MS where the lock would read a secret gesture. Prints the gyro, the
  * button and the lock state 10 times a second. The RELAY pin is set up in the .ioc and the pulse
  * timed by relay.c, the same as in the lock. */
 #include "tool.h"
@@ -41,7 +41,7 @@ void tool_run(void)
     if (raw != pressed && now - btn_changed >= DEBOUNCE_MS)
     {
       pressed = raw;
-      // The lock decides here: gesture_classify(), then pin_add() == PIN_OK.
+      // The lock decides here: secret_read() gives a slot.
       // relay_open() ignores clicks while open or cooling down, so the solenoid gets one pulse.
       if (pressed)
         relay_open(now);
