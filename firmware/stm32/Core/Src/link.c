@@ -50,14 +50,24 @@ static void send_line(const char *line)
   g_tx_fn((const uint8_t *)line, strlen(line));
 }
 
-void link_send_gesture(int gesture_id)
+void link_send_match(int32_t slot)
 {
   char buf[LINK_TX_BUF_SIZE];
-  int n = snprintf(buf, sizeof(buf), "GESTURE %d\n", gesture_id);
+  int n = snprintf(buf, sizeof(buf), "MATCH %ld\n", (long)slot);
   if (n > 0 && (size_t)n < sizeof(buf) && g_tx_fn != NULL)
   {
     g_tx_fn((const uint8_t *)buf, (size_t)n);
   }
+}
+
+void link_send_no_match(void)
+{
+  send_line("NO MATCH\n");
+}
+
+void link_send_unsure(void)
+{
+  send_line("UNSURE\n");
 }
 
 void link_send_unlock_ok(void)

@@ -2,7 +2,7 @@
  *
  * The build configuration picks one by defining its symbol:
  *   Collect      TOOL_COLLECT       tool_collect.c       streams samples for ml/collect.py
- *   GestureTest  TOOL_GESTURE_TEST  tool_gesture_test.c  times the model on one button hold
+ *   GestureTest  TOOL_GESTURE_TEST  tool_gesture_test.c  enrols and reads secret gestures, timed
  *   HwTest       TOOL_HW_TEST       tool_hw_test.c       a click opens the relay, no model
  * Debug and Release define none of them and build the lock. */
 #ifndef TOOL_H
