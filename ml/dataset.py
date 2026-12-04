@@ -1,7 +1,8 @@
 """Load the recordings in ml/data/ as raw arrays, one per file.
 
-Each gesture folder (up/, circle_cw/, ...) is a class. Folders starting with "_" (_junk/,
-_twisted/<gesture>/) hold recordings for evaluation only and never become classes.
+Each gesture folder (up/, circle_cw/, ...) is a class. A long gesture's folder is named after its
+inventor, who alone records it (toa_circle_zigzag/). Folders starting with "_" (_junk/,
+_twisted/<gesture>/, _copies/<long gesture>/) hold recordings for evaluation only and never become classes.
 Scaling, padding and gravity correction are left to train.py, because gesture.c has to repeat
 them exactly.
 

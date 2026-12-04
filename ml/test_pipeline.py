@@ -1,12 +1,15 @@
 """Run with:  python -m unittest discover ml"""
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-from collect import recordings, save
+from check_recordings import compare, dtw_many
+from collect import asked, recordings, save, wrong_way
 from dataset import Recording, load, read
+from lock import POINTS, dtw
 from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess
 
 
@@ -27,6 +30,39 @@ class SplitStream(unittest.TestCase):
     def test_button_stuck_down_stops_with_a_hint(self):
         with self.assertRaises(SystemExit):
             list(recordings(line(1) for _ in range(2000)))
+
+
+class AskTakes(unittest.TestCase):
+    def test_paces_share_a_gesture_evenly(self):
+        # up is listed twice, as a top-up run does; _copies follow the original's pace
+        takes = asked(["up", "_copies/toa_x", "up"], 3)
+        self.assertEqual(Counter(takes), {("up", "quick"): 2, ("up", "natural"): 2, ("up", "slow"): 2,
+                                          ("_copies/toa_x", ""): 3})
+
+    def test_warns_when_a_take_goes_round_the_other_way(self):
+        # The tip moves right by -gz and up by -gy, so this draws a counter-clockwise circle
+        ccw = [[0, 0, 8192, 0, 0, 0, 0]] * 5 + [[0, 0, 8192, 0, round(-3000 * np.cos(a)), round(3000 * np.sin(a)), 1]
+                                                for a in np.linspace(0, 2 * np.pi, 100)]
+        self.assertFalse(wrong_way("circle_ccw", ccw))
+        self.assertTrue(wrong_way("square_cw", ccw))
+        self.assertFalse(wrong_way("figure8", ccw))
+
+
+class CheckRecordings(unittest.TestCase):
+    def test_flags_misfiled_and_unlike_recordings(self):
+        # Recordings as points on a line, so distance is the gap: the fifth "a" is far off,
+        # and the last "b" sits among the a's
+        at = np.array([0, 0.1, 0.2, 0.3, 1.0, 5, 5.1, 5.2, 0.15])
+        D = np.abs(at[:, None] - at[None])
+        np.fill_diagonal(D, np.nan)
+        looks_like, unlike = compare(D, list("aaaaabbbb"), list(range(9)))
+        self.assertEqual(looks_like, list("aaaaabbba"))
+        self.assertLess(unlike[0], 2.5)
+        self.assertGreater(unlike[4], 2.5)
+
+    def test_compares_many_paths_as_lock_does(self):
+        a, *others = np.random.default_rng(0).random((4, POINTS, 2))
+        np.testing.assert_allclose(dtw_many(a, np.array(others)), [dtw(a, b) for b in others])
 
 
 class LoadData(unittest.TestCase):
@@ -78,6 +114,10 @@ class Preprocess(unittest.TestCase):
         self.assertEqual(x.shape, (6, MAX_SAMPLES))
         np.testing.assert_allclose(x[:, 0], self.samples[0] / 32768)
         self.assertFalse(x[:, 60:].any())
+
+    def test_keeps_the_first_2_s_of_a_longer_hold_as_gesture_c_does(self):
+        long = np.tile(self.samples, (600 // len(self.samples) + 1, 1))[:600]  # 6 s at 100 Hz
+        np.testing.assert_array_equal(preprocess(self.rec(long)), preprocess(self.rec(long[:MAX_SAMPLES])))
 
 
 class OneMovement(unittest.TestCase):

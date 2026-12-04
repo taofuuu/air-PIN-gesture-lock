@@ -16,10 +16,13 @@ from pathlib import Path
 
 import numpy as np
 
-from collect import MAX_SAMPLES, RATE_HZ
+from collect import RATE_HZ
 from dataset import load
 
 GESTURES = ["up", "down", "left", "right"]  # the order of gesture_t in gesture.h
+# The model's input, 2 s, which also sizes the firmware's recording buffer. Kept apart from collect.py's
+# recording limit, so longer recordings can't change the network on the board.
+MAX_SAMPLES = 2 * RATE_HZ
 FOLDS = 5
 EPOCHS = 150
 STROKES_KEPT = 0.98  # share of correctly classified strokes the unsure threshold must let through
@@ -32,8 +35,9 @@ HEADER = ONNX.with_suffix(".h")
 
 
 def preprocess(r):
-    """One recording as the model's input, (6, MAX_SAMPLES) floats. gesture.c must repeat this exactly."""
-    x = r.samples.astype(np.float32) / 32768  # 1.0 = 4 g or 500 deg/s, the sensor's full scale
+    """One recording as the model's input, (6, MAX_SAMPLES) floats. gesture.c must repeat this exactly,
+    including keeping only the first MAX_SAMPLES of a longer hold."""
+    x = r.samples[:MAX_SAMPLES].astype(np.float32) / 32768  # 1.0 = 4 g or 500 deg/s, the sensor's full scale
     _, ay, az = r.samples[:GRAVITY_SAMPLES, :3].mean(0)
     roll = np.arctan2(ay, az)  # gravity correction: turn around the wand's length (x) until gravity is z
     c, s = np.cos(roll), np.sin(roll)
