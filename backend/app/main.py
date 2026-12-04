@@ -100,7 +100,6 @@ def create_app(
     mqtt_bridge = MqttBridgeService(
         settings=settings,
         ws_hub=ws_hub,
-        gesture_capture=capture_manager,
         on_parsed_event=_handle_hardware_event,
         retired_slots=_retired_slots,
     )

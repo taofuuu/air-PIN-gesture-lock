@@ -2,9 +2,7 @@ import os
 import time
 
 from fastapi.testclient import TestClient
-import pytest
 from sqlalchemy.orm import sessionmaker
-from starlette.websockets import WebSocketDisconnect
 
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
@@ -51,13 +49,6 @@ def _register_and_login(client: TestClient, username: str, password: str, role: 
     return {"Authorization": f"Bearer {token}"}, token
 
 
-def _assert_ws_refused_1008(client: TestClient, url: str) -> None:
-    with client.websocket_connect(url) as ws:
-        with pytest.raises(WebSocketDisconnect) as exc_info:
-            ws.receive_json()
-        assert exc_info.value.code == 1008
-
-
 def test_gesture_capture_requires_signed_in_session():
     app, engine = _make_client(ttl_seconds=60.0)
     try:
@@ -69,35 +60,11 @@ def test_gesture_capture_requires_signed_in_session():
         engine.dispose()
 
 
-def test_only_live_capture_socket_receives_gestures_never_ws_events():
+def test_the_gesture_socket_is_gone():
+    """The four-stroke PIN's gesture stream went with it (#69); only the reservation is left."""
     app, engine = _make_client(ttl_seconds=60.0)
     try:
-        with TestClient(app) as client:
-            admin_headers, admin_token = _register_and_login(client, "admin_watch", "adminpass1", role="admin")
-
-            _assert_ws_refused_1008(client, "/ws/gestures")
-            _assert_ws_refused_1008(client, "/ws/gestures?capture=bogus-token")
-
-            cap = client.post("/api/gesture-capture", headers=admin_headers)
-            assert cap.status_code == 201
-            capture_token = cap.json()["capture_token"]
-
-            with (
-                client.websocket_connect(f"/ws/events?token={admin_token}") as ws_events,
-                client.websocket_connect(f"/ws/gestures?capture={capture_token}") as ws_gestures,
-            ):
-                _assert_ws_refused_1008(client, f"/ws/gestures?capture={capture_token}")
-
-                app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE 3")
-                app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
-
-                g_msg = ws_gestures.receive_json()
-                assert g_msg["type"] == "gesture"
-                assert g_msg["gesture_id"] == 3
-
-                e_msg = ws_events.receive_json()
-                assert e_msg["type"] == "device_status"
-                assert e_msg["device_online"] is True
+        assert "/ws/gestures" not in {getattr(route, "path", None) for route in app.routes}
     finally:
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
@@ -117,15 +84,12 @@ def test_second_capture_while_live_returns_409_wand_busy_and_stop_releases():
             assert second.status_code == 409
             assert second.json()["detail"] == "wand busy"
 
+            # A wrong token releases nothing
+            assert client.delete("/api/gesture-capture/not-the-token", headers=headers).status_code == 200
+            assert client.post("/api/gesture-capture", headers=headers).status_code == 409
+
             stop_res = client.delete(f"/api/gesture-capture/{token1}", headers=headers)
             assert stop_res.status_code == 200
-
-            third = client.post("/api/gesture-capture", headers=headers)
-            assert third.status_code == 201
-            token3 = third.json()["capture_token"]
-
-            with client.websocket_connect(f"/ws/gestures?capture={token3}"):
-                assert client.post("/api/gesture-capture", headers=headers).status_code == 409
 
             assert client.post("/api/gesture-capture", headers=headers).status_code == 201
     finally:
@@ -133,25 +97,15 @@ def test_second_capture_while_live_returns_409_wand_busy_and_stop_releases():
         engine.dispose()
 
 
-def test_expired_capture_stops_receiving_gestures_and_allows_new_capture():
+def test_expired_capture_allows_new_capture():
     app, engine = _make_client(ttl_seconds=0.15)
     try:
         with TestClient(app) as client:
             headers, _token = _register_and_login(client, "alice", "alicepass1", role="user")
-            cap = client.post("/api/gesture-capture", headers=headers)
-            assert cap.status_code == 201
-            token = cap.json()["capture_token"]
+            assert client.post("/api/gesture-capture", headers=headers).status_code == 201
+            assert client.post("/api/gesture-capture", headers=headers).status_code == 409
 
-            with client.websocket_connect(f"/ws/gestures?capture={token}") as ws:
-                app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE 1")
-                assert ws.receive_json()["gesture_id"] == 1
-
-                time.sleep(0.25)
-
-                app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE 2")
-                with pytest.raises(WebSocketDisconnect) as exc_info:
-                    ws.receive_json()
-                assert exc_info.value.code == 1008
+            time.sleep(0.25)
 
             assert client.post("/api/gesture-capture", headers=headers).status_code == 201
     finally:
@@ -167,35 +121,17 @@ def test_logout_and_account_deletion_release_active_capture():
             bob_headers, _bob_token = _register_and_login(client, "bob", "bobpass123", role="user")
             carol_headers, _carol_token = _register_and_login(client, "carol", "carolpass1", role="user")
 
-            # Alice starts a capture and attaches a WebSocket
-            cap_a = client.post("/api/gesture-capture", headers=alice_headers)
-            assert cap_a.status_code == 201
-            token_a = cap_a.json()["capture_token"]
+            # While Alice holds the wand, Bob gets 409 wand busy
+            assert client.post("/api/gesture-capture", headers=alice_headers).status_code == 201
+            assert client.post("/api/gesture-capture", headers=bob_headers).status_code == 409
 
-            with client.websocket_connect(f"/ws/gestures?capture={token_a}") as ws_a:
-                # While Alice holds the wand, Bob gets 409 wand busy
-                assert client.post("/api/gesture-capture", headers=bob_headers).status_code == 409
+            # Alice logs out -> her reservation is released, so Bob gets the wand without waiting for TTL
+            assert client.post("/api/auth/logout", headers=alice_headers).status_code == 200
+            assert client.post("/api/gesture-capture", headers=bob_headers).status_code == 201
+            assert client.post("/api/gesture-capture", headers=carol_headers).status_code == 409
 
-                # Alice logs out -> her capture stops and her socket closes
-                assert client.post("/api/auth/logout", headers=alice_headers).status_code == 200
-                with pytest.raises(WebSocketDisconnect) as exc_info:
-                    ws_a.receive_json()
-                assert exc_info.value.code == 1008
-
-            # Bob can immediately acquire the wand without waiting for TTL
-            cap_b = client.post("/api/gesture-capture", headers=bob_headers)
-            assert cap_b.status_code == 201
-            token_b = cap_b.json()["capture_token"]
-
-            with client.websocket_connect(f"/ws/gestures?capture={token_b}") as ws_b:
-                assert client.post("/api/gesture-capture", headers=carol_headers).status_code == 409
-
-                # Bob deletes his account -> capture stops and Carol can acquire immediately
-                assert client.delete("/api/users/me", headers=bob_headers).status_code == 200
-                with pytest.raises(WebSocketDisconnect) as exc_info:
-                    ws_b.receive_json()
-                assert exc_info.value.code == 1008
-
+            # Bob deletes his account -> Carol can acquire immediately
+            assert client.delete("/api/users/me", headers=bob_headers).status_code == 200
             assert client.post("/api/gesture-capture", headers=carol_headers).status_code == 201
     finally:
         Base.metadata.drop_all(bind=engine)

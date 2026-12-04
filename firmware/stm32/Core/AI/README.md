@@ -31,9 +31,6 @@ python firmware/stm32/test/make_secret_fixture.py
 The input stays the ONNX's `(1, 2, 128)`: 128 right values, then 128 up. The generated code transposes
 it itself.
 
-`ml/reweight.py` only swaps weights inside the four-stroke classifier's graph, which this folder no
-longer holds, so it is not for this network.
-
 `Inc/` and `Lib/` are the runtime from that same install (the library is
 `Lib/GCC/ARMCortexM4/NetworkRuntime1020_CM4_GCC.a`). They only change with a new generator version,
 and then the library's name in `.cproject` changes too.

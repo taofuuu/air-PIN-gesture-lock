@@ -337,7 +337,7 @@ def test_no_user_or_admin_response_contains_a_recordings_samples():
             assert sample in _recording(12345) and upload.status_code == 200
             responses.append(upload)
         for headers in (admin, alice):
-            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session", "/api/users/me/wand-pin",
+            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session",
                          "/api/lock/status", "/api/lock/logs", "/api/admin/users"):
                 responses.append(client.get(path, headers=headers))
         assert all(sample not in r.text for r in responses)
@@ -380,10 +380,10 @@ def test_a_match_pairs_only_with_the_unlock_line_right_after_it(monkeypatch):
         slot = _enrol(client, alice, 10)
 
         _wand(client, f"MATCH {slot}", "UNLOCK FAIL")  # a refused relay still names who tried
-        _wand(client, "UNLOCK OK")  # no MATCH before it: a four-stroke unlock or a lost MATCH line
+        _wand(client, "UNLOCK OK")  # no MATCH before it: a remote OPEN or a lost MATCH line
         _wand(client, f"MATCH {slot}")  # no unlock after it: nothing to log
         _wand(client, f"MATCH {slot}", "UNSURE", "UNLOCK OK")  # another line in between ends the match
-        _wand(client, f"MATCH {slot}", "GESTURE 2", "UNLOCK OK")
+        _wand(client, f"MATCH {slot}", "GESTURE 2", "UNLOCK OK")  # so does a line nobody parses any more
         _wand(client, f"MATCH {slot}", "NO MATCH")  # a no match is never credited to anyone
         _wand(client, "MATCH \u00b2", "MATCH x", "UNLOCK OK")  # a malformed MATCH is ignored, not a crash
         assert _hardware_log(client, admin) == [

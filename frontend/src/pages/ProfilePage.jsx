@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircle, CheckCircle2, Info, Loader2, Trash2, Wand2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Trash2 } from "lucide-react";
 
-import GesturePasswordInput from "../components/GesturePasswordInput";
 import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
@@ -10,17 +9,8 @@ import { api } from "../lib/api";
 const MIN_PASSWORD_LENGTH = 8;
 
 export default function ProfilePage() {
-  const { user, setUser, refreshUser, clearSession } = useAuth();
+  const { user, setUser, clearSession } = useAuth();
   const navigate = useNavigate();
-
-  // ---- Wand Gesture PIN (stored on server, pending lock sync) state ----
-  const [wandSequence, setWandSequence] = useState([]);
-  const [wandConfirmPassword, setWandConfirmPassword] = useState("");
-  const [savingWand, setSavingWand] = useState(false);
-  const [confirmRemoveWand, setConfirmRemoveWand] = useState(false);
-  const [removingWand, setRemovingWand] = useState(false);
-  const [wandError, setWandError] = useState("");
-  const [wandSuccess, setWandSuccess] = useState("");
 
   // ---- Account Credentials (Web login) state ----
   const [newUsername, setNewUsername] = useState(user?.username || "");
@@ -34,9 +24,6 @@ export default function ProfilePage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const canSaveWand = wandSequence.length >= 1 && wandConfirmPassword.length > 0 && !savingWand;
-  const canConfirmRemoveWand = wandConfirmPassword.length > 0 && !removingWand;
-
   const usernameChanged = newUsername.trim() !== "" && newUsername.trim() !== user?.username;
   const passwordChanged = newPassword.length > 0;
   const newPasswordValid = !passwordChanged || newPassword.length >= MIN_PASSWORD_LENGTH;
@@ -45,54 +32,6 @@ export default function ProfilePage() {
     newPasswordValid &&
     currentPassword.length > 0 &&
     !savingAccount;
-
-  const handleSaveWandPin = async (e) => {
-    e.preventDefault();
-    if (!canSaveWand) return;
-    setWandError("");
-    setWandSuccess("");
-    setConfirmRemoveWand(false);
-    setSavingWand(true);
-    try {
-      const status = await api.setMyWandPin({
-        current_password: wandConfirmPassword,
-        gesture_sequence: wandSequence,
-      });
-      await refreshUser();
-      setWandSequence([]);
-      setWandConfirmPassword("");
-      setWandSuccess(
-        `Wand gesture sequence saved (${status.gesture_count} ${
-          status.gesture_count === 1 ? "gesture" : "gestures"
-        } stored on server — not yet synced to the door lock).`
-      );
-    } catch (err) {
-      setWandError(err.message || "Failed to save wand gesture PIN");
-    } finally {
-      setSavingWand(false);
-    }
-  };
-
-  const handleRemoveWandPin = async () => {
-    if (!wandConfirmPassword) {
-      setWandError("Enter your current account password below before removing your saved Wand PIN.");
-      return;
-    }
-    setWandError("");
-    setWandSuccess("");
-    setRemovingWand(true);
-    try {
-      await api.deleteMyWandPin({ current_password: wandConfirmPassword });
-      await refreshUser();
-      setWandConfirmPassword("");
-      setConfirmRemoveWand(false);
-      setWandSuccess("Saved wand gesture PIN removed from your account.");
-    } catch (err) {
-      setWandError(err.message || "Failed to remove wand gesture PIN");
-    } finally {
-      setRemovingWand(false);
-    }
-  };
 
   const handleUpdateAccount = async (e) => {
     e.preventDefault();
@@ -138,9 +77,9 @@ export default function ProfilePage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Profile &amp; Wand Gesture PIN</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Profile</h1>
         <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-          Record a personal wand gesture sequence under your account, or manage your web login credentials.
+          Manage your web login credentials.
         </p>
       </div>
 
@@ -168,23 +107,6 @@ export default function ProfilePage() {
             className="flex items-center justify-between py-3"
             style={{ borderColor: "var(--border)" }}
           >
-            <span style={{ color: "var(--text-muted)" }}>Wand Gesture PIN</span>
-            <span
-              className="rounded-full px-2.5 py-0.5 text-xs font-medium"
-              style={{
-                backgroundColor: user?.has_wand_pin ? "var(--success-soft)" : "var(--surface-2)",
-                color: user?.has_wand_pin ? "var(--success)" : "var(--text-muted)",
-              }}
-            >
-              {user?.has_wand_pin
-                ? `Saved (${user.wand_pin_length} ${user.wand_pin_length === 1 ? "gesture" : "gestures"} · not yet synced to lock)`
-                : "Not saved"}
-            </span>
-          </div>
-          <div
-            className="flex items-center justify-between py-3"
-            style={{ borderColor: "var(--border)" }}
-          >
             <span style={{ color: "var(--text-muted)" }}>Account ID</span>
             <span className="font-mono text-xs" style={{ color: "var(--text-subtle)" }}>
               {user?.id}
@@ -193,136 +115,7 @@ export default function ProfilePage() {
         </div>
       </section>
 
-      {/* Section 1: My Wand Gesture PIN (Saved on Server — Pending Lock Sync) */}
-      <section className="card p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <Wand2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
-            <div>
-              <h2 className="text-sm font-semibold">My Wand Gesture PIN (Saved — Pending Lock Sync)</h2>
-              <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                Record gestures from the physical wand to save your sequence under this account, separate from
-                your web login password.
-              </p>
-            </div>
-          </div>
-
-          {user?.has_wand_pin &&
-            (!confirmRemoveWand ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setWandError("");
-                  setWandSuccess("");
-                  setConfirmRemoveWand(true);
-                }}
-                disabled={removingWand}
-                className="btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
-              >
-                Remove Wand PIN
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmRemoveWand(false)}
-                  disabled={removingWand}
-                  className="btn-outline px-3 py-1.5 text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRemoveWandPin}
-                  disabled={!canConfirmRemoveWand}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
-                  style={{ backgroundColor: "var(--danger)" }}
-                >
-                  {removingWand && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Confirm Remove
-                </button>
-              </div>
-            ))}
-        </div>
-
-        <div
-          className="mt-4 flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-xs"
-          style={{
-            backgroundColor: "var(--surface-2)",
-            border: "1px solid var(--border)",
-            color: "var(--text-muted)",
-          }}
-        >
-          <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
-          <span>
-            <strong>Not yet enforced by the lock:</strong> this sequence is saved on the server for future lock
-            sync. The STM32 lock currently opens on any confident gesture (<code>UNLOCK_ON_ANY_GESTURE</code>)
-            until the link sync protocol is wired.
-          </span>
-        </div>
-
-        <form onSubmit={handleSaveWandPin} className="mt-5 space-y-5">
-          {wandError && (
-            <div
-              className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-xs"
-              style={{ backgroundColor: "var(--danger-soft)", color: "var(--danger)" }}
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{wandError}</span>
-            </div>
-          )}
-
-          {wandSuccess && (
-            <div
-              className="flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-xs"
-              style={{ backgroundColor: "var(--success-soft)", color: "var(--success)" }}
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{wandSuccess}</span>
-            </div>
-          )}
-
-          <GesturePasswordInput
-            label="Record Wand Gesture Sequence"
-            helperText="Click Start Gesture Input, perform your gestures with the wand, then save. Stored hashed so nobody can view it."
-            value={wandSequence}
-            onChange={setWandSequence}
-            disabled={savingWand}
-          />
-
-          <PasswordInput
-            id="wand-confirm-password"
-            label="Current Account Password (Required to save or remove)"
-            value={wandConfirmPassword}
-            onChange={(e) => setWandConfirmPassword(e.target.value)}
-            placeholder="Enter your web account password"
-            autoComplete="current-password"
-            disabled={savingWand || removingWand}
-            helperText={
-              confirmRemoveWand && !wandConfirmPassword
-                ? "Enter your current account password above, then click Confirm Remove."
-                : ""
-            }
-          />
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={!canSaveWand}
-              className="btn-primary inline-flex items-center gap-2 px-5 py-2 text-sm cursor-pointer"
-            >
-              {savingWand && <Loader2 className="h-4 w-4 animate-spin" />}
-              {savingWand
-                ? "Saving..."
-                : user?.has_wand_pin
-                  ? "Update Wand PIN"
-                  : "Save Wand PIN"}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* Section 2: Update Account Credentials (Web Login) */}
+      {/* Update Account Credentials (Web Login) */}
       <section className="card p-6">
         <h2 className="text-sm font-semibold">Update Web Account Credentials</h2>
         <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
@@ -413,7 +206,7 @@ export default function ProfilePage() {
               Delete Account
             </h2>
             <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-              Permanently deletes your account, saved wand gesture PIN, and active sessions.
+              Permanently deletes your account, your secret gesture, and active sessions.
             </p>
           </div>
 

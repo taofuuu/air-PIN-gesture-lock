@@ -7,7 +7,7 @@ all three agree.
 | Part | Owner |
 |------|-------|
 | ML gesture model | taofuuu |
-| PIN mapping | 1999-Chin |
+| STM32 lock firmware | 1999-Chin |
 | ESP32 + web IoT dashboard | pedigree-pp |
 
 ## Layout
@@ -34,10 +34,10 @@ air-PIN-gesture-lock/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
 │   │       └── Src/
-│   │           ├── main.c    init, button, relay, calls the modules      shared
-│   │           ├── imu.c     MPU-6050 driver                             shared
-│   │           ├── button.c  KY-004: hold = gesture                     shared
-│   │           ├── relay.c   KY-019: one timed unlock pulse, cooldown    shared
+│   │           ├── main.c    init, button, relay, calls the modules      STM32
+│   │           ├── imu.c     MPU-6050 driver                             STM32
+│   │           ├── button.c  KY-004: hold = gesture                     STM32
+│   │           ├── relay.c   KY-019: one timed unlock pulse, cooldown    STM32
 │   │           ├── secret.c  ml/lock.py's enrol and read, with the network ML
 │   │           ├── store.c   secret gestures in flash, one per slot      ML
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
@@ -62,12 +62,10 @@ air-PIN-gesture-lock/
     ├── test_lock.py          the lock model's tests, on made-up recordings
     ├── test_evaluate.py      nothing held out in a round reaches its training part; the saved header
     ├── requirements.txt      pip install -r ml/requirements.txt
-    ├── train.py              trains, evaluates and exports the four-stroke classifier
     ├── data/                 one folder per gesture, one CSV per recording;
     │                         folders starting with _ are for evaluation only
-    └── model/                exported models: gesture_model.* of the four-stroke classifier, and
-                              secret_gesture_model.* that Core/AI is generated from, with the
-                              lock's limits and common shapes
+    └── model/                secret_gesture_model.*, the exported network that Core/AI is generated
+                              from, with the lock's limits and common shapes
 ```
 
 The model runs on the STM32 because the sensor is wired there. Code generated from
@@ -101,7 +99,7 @@ gesture ends and the next begins.
 `SECRET_UNSURE`, and main reports it on interface 4. A slot is a plain int that only the dashboard
 maps to a user ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). Unsure is never a
 failed attempt and every caller handles it
-([ADR 0002](docs/adr/0002-unsure-gestures-are-never-pin-input.md)). These are `ml/lock.py`'s enrol
+([ADR 0006](docs/adr/0006-one-secret-gesture-per-user.md)). These are `ml/lock.py`'s enrol
 and read with the network backend, and `test/test_secret.c` checks they answer as it does.
 
 **3. Store to main** (`store.h`)
@@ -119,19 +117,17 @@ With none stored, the lock opens for nobody but a remote `OPEN`.
 **4. STM32 to ESP32** (`link.h`, UART 115200 8N1, one text line per message)
 
 ```
-STM32 -> ESP32:  GESTURE <id>    UNLOCK OK    UNLOCK FAIL    (four-stroke lock, no longer built)
-                 MATCH <slot>    NO MATCH     UNSURE         (secret gestures)
+STM32 -> ESP32:  MATCH <slot>    NO MATCH     UNSURE
+                 UNLOCK OK       UNLOCK FAIL
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
                  FORGET <slot>   (that slot's user was deleted)
 Either way:      REC <slot> <take> <rows> ... END <crc32>    REC OK / REC FAIL   (one enrolment take)
 ```
 
-`GESTURE <id>` belongs to the four-stroke lock. Under secret gestures the lock reports
-`MATCH <slot>`, `NO MATCH` or `UNSURE` instead: a no match is a failed attempt and an unsure is not,
-so they stay separate lines. A slot is a small plain int that only the dashboard's database maps to a
-user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing about who
-([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)). The board no longer builds the
-four-stroke lock, so it only sends `GESTURE <id>` from older firmware.
+Each hold is reported as `MATCH <slot>`, `NO MATCH` or `UNSURE`: a no match is a failed attempt and
+an unsure is not, so they stay separate lines. A slot is a small plain int that only the dashboard's
+database maps to a user and that is never reused, and `UNLOCK OK` / `UNLOCK FAIL` still say nothing
+about who ([ADR 0008](docs/adr/0008-lock-reports-a-match-by-slot-number.md)).
 
 After a `MATCH <slot>` the lock tries the relay and sends `UNLOCK OK` or `UNLOCK FAIL`. `NO MATCH` and
 `UNSURE` are not followed by an unlock line. Since `wand/events` can lose any line (interface 5), the
@@ -142,13 +138,13 @@ backend pairs the lines like this:
   window, so an unlock replayed a few seconds behind a delivered match still pairs; one replayed at the
   very end of that window can arrive just too late. A retired or unknown slot names no user.
 - **A `MATCH` with no unlock after it** logs nothing. A lost unlock line cannot be told apart from a
-  relay that never answered. Any other line in between (`NO MATCH`, `UNSURE`, `GESTURE`, another
-  `MATCH`), the 5 s passing, or the backend sending `OPEN` ends the pending match. So the `UNLOCK OK`
+  relay that never answered. Any other line in between (`NO MATCH`, `UNSURE`, another `MATCH`, or a
+  line the backend cannot read), the 5 s passing, or the backend sending `OPEN` ends the pending match. So the `UNLOCK OK`
   a remote open causes is never credited to an earlier match.
 - **An `UNLOCK OK` or `UNLOCK FAIL` with no match before it** is logged with no user, as before. It is
-  a remote `OPEN`, a four-stroke unlock, or an unlock whose `MATCH` line was lost.
+  a remote `OPEN`, or an unlock whose `MATCH` line was lost.
 - **`NO MATCH`** is logged as `UNLOCK_FAIL` with no user, because it is a failed attempt. **`UNSURE`**
-  is never logged, because it is not an attempt (ADR 0002, ADR 0006). The log therefore shows a no match
+  is never logged, because it is not an attempt (ADR 0006). The log therefore shows a no match
   and a refused relay alike.
 
 `FORGET <slot>` makes the lock erase that slot's secret gesture from flash; a slot it does not hold is
@@ -205,7 +201,7 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 
 | Topic | Direction | Payload |
 |-------|-----------|---------|
-| `wand/events` | ESP32 → backend | The same text lines interface 4 defines, whichever lock is built |
+| `wand/events` | ESP32 → backend | The same STM32 → ESP32 text lines interface 4 defines |
 | `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
 | `wand/retired` | backend → ESP32 | Every retired slot, separated by spaces, such as `4 9 12` (retained); the ESP32 sends `FORGET <slot>` for each |
@@ -238,14 +234,13 @@ own device token, never a user session
   its own build configuration (see `tool.h`), never a branch: Debug and Release build the lock,
   Collect feeds `ml/collect.py`, GestureTest enrols and reads secret gestures, HwTest opens the
   relay on a click.
-- Edit only your own files. Shared files (`main.c`, `imu.c`, `*.ioc`, headers in `Inc/`)
-  change in small PRs that the others review.
+- Edit only your own files. Shared files (`*.ioc`, headers in `Inc/`) change in small PRs that
+  the others review.
 - In CubeMX-generated files, write code only between `/* USER CODE BEGIN */` and
   `/* USER CODE END */`; regenerating wipes everything else.
 - Test without the others:
   - ML: train and evaluate on the PC from `ml/data/`.
   - Firmware logic: `firmware/*/test/*.c` run on a PC with gcc; the command is at the top
     of each file.
-  - PIN mapping: feed `pin_add()` fake gesture ids.
   - Backend: `cd backend && pytest` runs the API, WebSocket, auth, and MQTT handler suite on a PC.
   - ESP32: type the line protocol into a USB-serial terminal instead of a real STM32.

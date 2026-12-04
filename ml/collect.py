@@ -31,7 +31,7 @@ from pathlib import Path
 
 RATE_HZ = 100
 LEAD_IN = 5
-MIN_SAMPLES, MAX_RECORDING_SAMPLES = 30, 6 * RATE_HZ  # 0.3-6.0 s, room for a secret gesture; train.py has its own limit
+MIN_SAMPLES, MAX_RECORDING_SAMPLES = 30, 6 * RATE_HZ  # 0.3-6.0 s, room for a secret gesture
 STUCK_SAMPLES = 10 * RATE_HZ
 HEADER = ["ax", "ay", "az", "gx", "gy", "gz", "btn"]
 DATA = Path(__file__).parent / "data"

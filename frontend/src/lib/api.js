@@ -21,10 +21,6 @@ export function getEventsWsUrl(token = getStoredToken()) {
   return `${base}?token=${encodeURIComponent(token)}`;
 }
 
-export function getGesturesWsUrl(captureToken) {
-  return `${WS_BASE_URL}/ws/gestures?capture=${encodeURIComponent(captureToken)}`;
-}
-
 export class ApiError extends Error {
   constructor(message, status, data = null) {
     super(message);
@@ -101,11 +97,6 @@ export const api = {
   getMyProfile: () => apiRequest("/api/users/me", { auth: true }),
   updateMyProfile: (payload) => apiRequest("/api/users/me", { method: "PATCH", body: payload, auth: true }),
   deleteMyAccount: () => apiRequest("/api/users/me", { method: "DELETE", auth: true }),
-
-  getMyWandPin: () => apiRequest("/api/users/me/wand-pin", { auth: true }),
-  setMyWandPin: (payload) => apiRequest("/api/users/me/wand-pin", { method: "PUT", body: payload, auth: true }),
-  deleteMyWandPin: (payload) =>
-    apiRequest("/api/users/me/wand-pin", { method: "DELETE", body: payload, auth: true }),
 
   listAdminUsers: () => apiRequest("/api/admin/users", { auth: true }),
   deleteAdminUser: (userId) => apiRequest(`/api/admin/users/${userId}`, { method: "DELETE", auth: true }),

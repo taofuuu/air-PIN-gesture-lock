@@ -8,35 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_session, get_current_user
-from app.models import User, UserLockPin, UserSession
-from app.schemas.users import (
-    DeleteAccountResponse,
-    DeleteWandPinRequest,
-    SetWandPinRequest,
-    UpdateProfileRequest,
-    UserDetail,
-    WandPinStatusResponse,
-)
+from app.models import User, UserSession
+from app.schemas.users import DeleteAccountResponse, UpdateProfileRequest, UserDetail
 from app.services.enrolment import retire_secret_gesture
-from app.services.security import (
-    hash_account_password,
-    hash_gesture_password,
-)
+from app.services.security import hash_account_password
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
 def serialize_user_detail(user: User) -> UserDetail:
-    lock_pin = user.lock_pin
-    return UserDetail(
-        id=user.id,
-        username=user.username,
-        role=user.role,
-        created_at=user.created_at,
-        updated_at=user.updated_at,
-        has_wand_pin=lock_pin is not None,
-        wand_pin_length=lock_pin.gesture_count if lock_pin is not None else None,
-    )
+    return UserDetail.model_validate(user)
 
 
 def ensure_other_admin_remains(db: Session, target: User) -> None:
@@ -142,76 +123,3 @@ async def delete_my_account(
         deleted_user_id=deleted_id,
     )
 
-
-@router.get("/me/wand-pin", response_model=WandPinStatusResponse)
-def get_my_wand_pin(current_user: User = Depends(get_current_user)) -> WandPinStatusResponse:
-    lock_pin = current_user.lock_pin
-    if lock_pin is None:
-        return WandPinStatusResponse(configured=False)
-    return WandPinStatusResponse(
-        configured=True,
-        gesture_count=lock_pin.gesture_count,
-        updated_at=lock_pin.updated_at,
-    )
-
-
-@router.put("/me/wand-pin", response_model=WandPinStatusResponse)
-def set_my_wand_pin(
-    request: Request,
-    payload: SetWandPinRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> WandPinStatusResponse:
-    if not request.app.state.login_guard.verify(
-        current_user.username, payload.current_password, current_user.password_hash
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Current password is incorrect",
-        )
-
-    pin_hash = hash_gesture_password(payload.gesture_sequence)
-    gesture_count = len(payload.gesture_sequence)
-
-    existing = db.get(UserLockPin, current_user.id)
-    if existing is None:
-        lock_pin = UserLockPin(
-            user_id=current_user.id,
-            pin_hash=pin_hash,
-            gesture_count=gesture_count,
-        )
-        db.add(lock_pin)
-    else:
-        existing.pin_hash = pin_hash
-        existing.gesture_count = gesture_count
-        lock_pin = existing
-
-    db.commit()
-    db.refresh(lock_pin)
-    return WandPinStatusResponse(
-        configured=True,
-        gesture_count=lock_pin.gesture_count,
-        updated_at=lock_pin.updated_at,
-    )
-
-
-@router.delete("/me/wand-pin", response_model=WandPinStatusResponse)
-def delete_my_wand_pin(
-    request: Request,
-    payload: DeleteWandPinRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> WandPinStatusResponse:
-    if not request.app.state.login_guard.verify(
-        current_user.username, payload.current_password, current_user.password_hash
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Current password is incorrect",
-        )
-
-    existing = db.get(UserLockPin, current_user.id)
-    if existing is not None:
-        db.delete(existing)
-        db.commit()
-    return WandPinStatusResponse(configured=False)

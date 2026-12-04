@@ -14,7 +14,7 @@
 
 /* Replay an event only while it is this young. A later replay is worse than the loss:
  * unlock_logs.created_at is the arrival time, so a stale UNLOCK would be logged at the wrong
- * moment, and a stale GESTURE would land in whatever capture had started since (ADR 0010). */
+ * moment (ADR 0010). */
 #define EVENT_QUEUE_MAX_AGE_MS 5000U
 
 /* After a publish is refused, wait this long before trying again. publish() can return false
