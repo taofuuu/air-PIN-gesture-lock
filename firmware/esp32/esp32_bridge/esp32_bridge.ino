@@ -296,6 +296,8 @@ static void sendRecReply(int32_t slot, int take, bool ok, const char *origin)
 
 /* ---- Rebuild download (Backend HTTPS GET -> Interface 4 bulk TX to STM32) ---- */
 
+static bool rebuildRestartRequested = false;
+
 static bool waitForRecAck(int32_t expectedSlot, int expectedTake, bool allowUsbAck)
 {
   uint32_t startMs = millis();
@@ -350,6 +352,14 @@ static bool waitForRecAck(int32_t expectedSlot, int expectedTake, bool allowUsbA
             {
               Serial.printf("[REBUILD] Received %s\n", buf);
               return isOk != 0;
+            }
+            if (src == 0 && strcmp(buf, "REBUILD") == 0)
+            {
+              /* STM32 reset mid-run and erased its store: abandon this run so it ends in
+                 REBUILD FAIL and the STM32 asks again for everyone. */
+              Serial.println("[REBUILD] STM32 requested a new rebuild; abandoning this run");
+              rebuildRestartRequested = true;
+              return false;
             }
             len = 0;
           }
@@ -430,6 +440,10 @@ static int sendOneRebuildTake(int32_t slot, int take, char *csvBuf, size_t csvLe
     {
       return 0;
     }
+    if (rebuildRestartRequested)
+    {
+      return -1;
+    }
   }
 
   Serial.printf("[REBUILD] Failed slot %ld take %d after %d retries\n",
@@ -448,6 +462,7 @@ static void sendRebuildResult(bool ok)
 static void runRebuildDownload(const char *origin)
 {
   Serial.printf("[REBUILD] Requested by %s\n", origin);
+  rebuildRestartRequested = false;
   if (!hasDeviceAuthConfig("GET"))
   {
     sendRebuildResult(false);
@@ -575,6 +590,12 @@ static void runRebuildDownload(const char *origin)
     Serial.printf("[REBUILD] Completed cleanly (%d takes transferred)\n", jsonStream.total_takes);
   }
   sendRebuildResult(ok);
+  if (ok && mqttClient.connected())
+  {
+    /* The broker resends the retained list (MQTT 3.1.1 s3.8.4), so a FORGET for a slot
+       deleted mid-rebuild lands after its takes rather than before them. */
+    mqttClient.subscribe(MQTT_TOPIC_RETIRED, 1);
+  }
 }
 
 /* ---- Line router for STM32 UART and USB Serial ---- */
@@ -839,6 +860,7 @@ void setup()
 #if BACKEND_USE_TLS
   /* Verify the backend host's TLS certificate against BACKEND_CA_CERT (ADR 0009) */
   backendClient.setCACert(BACKEND_CA_CERT);
+  backendClient.setHandshakeTimeout(3); /* seconds; keeps a whole PUT under the STM32's 10 s REC ack window */
 #endif
 
   mqttClient.setBufferSize(MQTT_PACKET_BUFFER_SIZE);
