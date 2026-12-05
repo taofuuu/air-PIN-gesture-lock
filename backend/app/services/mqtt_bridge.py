@@ -138,6 +138,10 @@ class MqttBridgeService:
             finally:
                 self._client = None
 
+    @property
+    def is_connected(self) -> bool:
+        return self._client is not None and self._client.is_connected()
+
     def publish_command(self, command: str) -> bool:
         if self._client is None or not self._client.is_connected():
             return False

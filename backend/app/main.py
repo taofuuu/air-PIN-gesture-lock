@@ -12,7 +12,7 @@ from app.config import Settings, get_settings
 from app.database import SessionLocal, init_db
 from app.models import UnlockLog
 from app.routers import admin, auth, device, enrolment, gesture_capture, health, lock, users, ws
-from app.services.enrolment import retired_slots, user_for_slot
+from app.services.enrolment import mark_slot_synced_if_complete, retired_slots, user_for_slot
 from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
 from app.services.login_guard import LoginGuard
@@ -56,6 +56,27 @@ def create_app(
             state = lock_state.set_device_online(bool(event.get("device_online")))
             event["door_state"] = state["door_state"]
             event["last_updated"] = state["last_updated"].isoformat()
+            return
+
+        if event_kind == "match":
+            slot = event.get("slot")
+            if slot is not None:
+                db = db_session_factory()
+                try:
+                    synced_at = mark_slot_synced_if_complete(db, int(slot))
+                    if synced_at is not None:
+                        db.commit()
+                        _schedule_broadcast(
+                            {
+                                "type": "lock_rebuilt",
+                                "synced_at": synced_at.isoformat(),
+                            }
+                        )
+                except SQLAlchemyError as exc:
+                    db.rollback()
+                    logger.warning("Failed to record slot sync from MATCH event: %s", exc)
+                finally:
+                    db.close()
             return
 
         if event_kind == "unlock_event":

@@ -10,14 +10,36 @@ from app.database import get_db
 from app.dependencies import get_current_session, get_current_user
 from app.models import User, UserSession
 from app.schemas.users import DeleteAccountResponse, UpdateProfileRequest, UserDetail
-from app.services.enrolment import retire_secret_gesture
+from app.services.enrolment import retire_secret_gesture, user_enrolment_summary
 from app.services.security import hash_account_password
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
-def serialize_user_detail(user: User) -> UserDetail:
-    return UserDetail.model_validate(user)
+def serialize_user_detail(
+    user: User,
+    *,
+    enrolled: bool = False,
+    lock_rebuilt: bool = False,
+) -> UserDetail:
+    return UserDetail(
+        id=user.id,
+        username=user.username,
+        role=user.role,
+        enrolled=enrolled,
+        lock_rebuilt=lock_rebuilt,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+    )
+
+
+def serialize_user_detail_with_enrolment(db: Session, user: User) -> UserDetail:
+    summary = user_enrolment_summary(db, user.id)
+    return serialize_user_detail(
+        user,
+        enrolled=summary["enrolled"],
+        lock_rebuilt=summary["lock_rebuilt"],
+    )
 
 
 def ensure_other_admin_remains(db: Session, target: User) -> None:
@@ -35,8 +57,11 @@ def ensure_other_admin_remains(db: Session, target: User) -> None:
 
 
 @router.get("/me", response_model=UserDetail)
-def get_my_profile(current_user: User = Depends(get_current_user)) -> UserDetail:
-    return serialize_user_detail(current_user)
+def get_my_profile(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserDetail:
+    return serialize_user_detail_with_enrolment(db, current_user)
 
 
 @router.patch("/me", response_model=UserDetail)
@@ -100,7 +125,7 @@ async def update_my_profile(
         await request.app.state.gesture_capture.stop_for_token(revoked_tid)
 
     db.refresh(current_user)
-    return serialize_user_detail(current_user)
+    return serialize_user_detail_with_enrolment(db, current_user)
 
 
 @router.delete("/me", response_model=DeleteAccountResponse)

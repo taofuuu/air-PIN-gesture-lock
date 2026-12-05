@@ -44,9 +44,13 @@ class WebSocketHub:
 
     @staticmethod
     def _can_receive(client: AuthenticatedSocket, message: dict[str, Any]) -> bool:
-        if message.get("type") == "unlock_event":
+        msg_type = message.get("type")
+        if msg_type == "unlock_event":
             if client.role == "admin":
                 return True
+            event_user_id = message.get("user_id")
+            return event_user_id is not None and str(client.user_id) == str(event_user_id)
+        if msg_type == "enrolment_take":
             event_user_id = message.get("user_id")
             return event_user_id is not None and str(client.user_id) == str(event_user_id)
         return True

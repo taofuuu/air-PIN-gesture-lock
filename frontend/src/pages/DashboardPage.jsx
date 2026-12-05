@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Activity,
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Cpu,
   Globe,
@@ -9,10 +11,12 @@ import {
   Lock,
   LockOpen,
   RefreshCw,
+  Wand2,
   Wifi,
   WifiOff,
 } from "lucide-react";
 
+import EnrolmentStatusBadge from "../components/EnrolmentStatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { api, getEventsWsUrl } from "../lib/api";
 
@@ -42,6 +46,11 @@ export default function DashboardPage() {
     door_state: "locked",
     last_updated: null,
   });
+  const [enrolmentInfo, setEnrolmentInfo] = useState({
+    enrolled: Boolean(user?.enrolled),
+    lock_rebuilt: Boolean(user?.lock_rebuilt),
+    lock_rebuilt_at: null,
+  });
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
@@ -58,12 +67,18 @@ export default function DashboardPage() {
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const [statusData, logsData] = await Promise.all([
+      const [statusData, logsData, enrolmentData] = await Promise.all([
         api.getLockStatus(),
         api.getLockLogs(50),
+        api.getEnrolmentDetails(),
       ]);
       setLockStatus(statusData);
       setLogs(logsData);
+      setEnrolmentInfo({
+        enrolled: Boolean(enrolmentData.enrolled),
+        lock_rebuilt: Boolean(enrolmentData.lock_rebuilt),
+        lock_rebuilt_at: enrolmentData.lock_rebuilt_at || null,
+      });
     } catch (err) {
       showToast("error", err.message || "Failed to load dashboard data");
     } finally {
@@ -115,6 +130,17 @@ export default function DashboardPage() {
                 ...prev,
               ].slice(0, 50);
             });
+          } else if (msg.type === "lock_rebuilt") {
+            api
+              .getEnrolmentDetails()
+              .then((enrolmentData) => {
+                setEnrolmentInfo({
+                  enrolled: Boolean(enrolmentData.enrolled),
+                  lock_rebuilt: Boolean(enrolmentData.lock_rebuilt),
+                  lock_rebuilt_at: enrolmentData.lock_rebuilt_at || null,
+                });
+              })
+              .catch(() => {});
           }
         } catch {
           // Ignore malformed frames
@@ -332,6 +358,46 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Secret Gesture Enrolment Status Strip */}
+      <section className="card p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+            style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+          >
+            <Wand2 className="h-4 w-4" />
+          </span>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold">Your Secret Gesture</h2>
+              <EnrolmentStatusBadge
+                enrolled={enrolmentInfo.enrolled}
+                lockRebuilt={enrolmentInfo.lock_rebuilt}
+              />
+            </div>
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              {enrolmentInfo.enrolled
+                ? enrolmentInfo.lock_rebuilt
+                  ? `Ready on the lock${
+                      enrolmentInfo.lock_rebuilt_at
+                        ? ` (rebuilt ${formatTimestamp(enrolmentInfo.lock_rebuilt_at)})`
+                        : ""
+                    }.`
+                  : "All five takes are stored in the database — waiting for the lock to rebuild with your gesture."
+                : "Enrol five takes of your secret gesture with the wand so the door opens for you."}
+            </p>
+          </div>
+        </div>
+
+        <Link
+          to="/enrol"
+          className="btn-outline inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs shrink-0"
+        >
+          {enrolmentInfo.enrolled ? "Manage / Re-enrol" : "Enrol Secret Gesture"}
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </section>
 
       {/* Unlock History Logs Table */}
       <section className="card overflow-hidden">

@@ -13,6 +13,8 @@ class UserDetail(BaseModel):
     id: uuid.UUID
     username: str
     role: Literal["user", "admin"]
+    enrolled: bool = False
+    lock_rebuilt: bool = False
     created_at: datetime
     updated_at: datetime
 

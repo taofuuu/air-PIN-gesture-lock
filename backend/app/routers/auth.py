@@ -9,7 +9,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_session
 from app.models import User, UserSession
-from app.routers.users import serialize_user_detail
+from app.routers.users import serialize_user_detail_with_enrolment
 from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
@@ -77,7 +77,7 @@ def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)
     return LoginResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=serialize_user_detail(user),
+        user=serialize_user_detail_with_enrolment(db, user),
     )
 
 
@@ -96,9 +96,12 @@ async def logout(
 
 
 @router.get("/session", response_model=SessionInfoResponse)
-def read_session(session: UserSession = Depends(get_current_session)) -> SessionInfoResponse:
+def read_session(
+    session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+) -> SessionInfoResponse:
     return SessionInfoResponse(
         token_id=session.token_id,
         expires_at=session.expires_at,
-        user=serialize_user_detail(session.user),
+        user=serialize_user_detail_with_enrolment(db, session.user),
     )

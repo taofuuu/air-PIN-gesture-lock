@@ -7,9 +7,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import require_admin
 from app.models import User
-from app.routers.users import ensure_other_admin_remains, serialize_user_detail
+from app.routers.users import (
+    ensure_other_admin_remains,
+    serialize_user_detail,
+    serialize_user_detail_with_enrolment,
+)
 from app.schemas.users import DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
-from app.services.enrolment import retire_secret_gesture
+from app.services.enrolment import enrolment_summaries_by_user, retire_secret_gesture
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -23,7 +27,15 @@ def list_all_users(
         select(User)
         .order_by(User.created_at.desc(), User.username.asc())
     ).all()
-    return [serialize_user_detail(u) for u in users]
+    summaries = enrolment_summaries_by_user(db, [u.id for u in users])
+    return [
+        serialize_user_detail(
+            u,
+            enrolled=summaries.get(u.id, (False, False))[0],
+            lock_rebuilt=summaries.get(u.id, (False, False))[1],
+        )
+        for u in users
+    ]
 
 
 @router.patch("/users/{user_id}", response_model=UserDetail)
@@ -41,7 +53,7 @@ async def update_user_role(
             detail="User not found",
         )
     if payload.role == target.role:
-        return serialize_user_detail(target)
+        return serialize_user_detail_with_enrolment(db, target)
 
     if payload.role != "admin":
         ensure_other_admin_remains(db, target)
@@ -53,7 +65,7 @@ async def update_user_role(
     # reconnect under the new one. Not 1008: the dashboard reads that code as a session that is
     # gone and stops reconnecting.
     await request.app.state.ws_hub.close_for_user(user_id, code=1001)
-    return serialize_user_detail(target)
+    return serialize_user_detail_with_enrolment(db, target)
 
 
 @router.delete("/users/{user_id}", response_model=DeleteAccountResponse)
