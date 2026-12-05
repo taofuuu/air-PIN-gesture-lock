@@ -22,11 +22,12 @@ export function getEventsWsUrl(token = getStoredToken()) {
 }
 
 export class ApiError extends Error {
-  constructor(message, status, data = null) {
+  constructor(message, status, data = null, { isNetworkError = false } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.data = data;
+    this.isNetworkError = isNetworkError;
   }
 }
 
@@ -48,11 +49,18 @@ export async function apiRequest(path, { method = "GET", body, auth = true } = {
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError("Cannot reach the backend server. Check your network connection.", 0, null, {
+      isNetworkError: true,
+    });
+  }
 
   const text = await response.text();
   let data = null;
@@ -80,12 +88,34 @@ export async function apiRequest(path, { method = "GET", body, auth = true } = {
   return data;
 }
 
+export function releaseCaptureKeepalive(captureToken) {
+  if (!captureToken) return;
+  const token = getStoredToken();
+  const headers = { Accept: "application/json" };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  try {
+    fetch(`${API_BASE_URL}/api/gesture-capture/${encodeURIComponent(captureToken)}`, {
+      method: "DELETE",
+      headers,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Best-effort cleanup on page unload
+  }
+}
+
 export const api = {
   health: () => apiRequest("/api/health", { auth: false }),
   register: (payload) => apiRequest("/api/auth/register", { method: "POST", body: payload, auth: false }),
   login: (payload) => apiRequest("/api/auth/login", { method: "POST", body: payload, auth: false }),
   logout: () => apiRequest("/api/auth/logout", { method: "POST", auth: true }),
   getSession: () => apiRequest("/api/auth/session", { auth: true }),
+
+  getEnrolmentDetails: () => apiRequest("/api/enrolment/details", { auth: true }),
+  startEnrolment: () => apiRequest("/api/enrolment", { method: "POST", auth: true }),
+  cancelEnrolment: () => apiRequest("/api/enrolment", { method: "DELETE", auth: true }),
 
   stopGestureCapture: (captureToken) =>
     apiRequest(`/api/gesture-capture/${encodeURIComponent(captureToken)}`, {

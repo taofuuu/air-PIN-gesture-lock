@@ -1,5 +1,8 @@
 """Endpoints for the lock itself, behind its device token and nothing else (ADR 0011)."""
 
+from datetime import datetime, timezone
+from typing import NoReturn
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -11,7 +14,9 @@ from app.services.enrolment import (
     MAX_RECORDING_BYTES,
     RECORDINGS_PER_ENROLMENT,
     check_recording,
+    clear_slot_sync,
     enrolled_recordings,
+    recording_duration_seconds,
     recordings_in,
     retire_secret_gesture,
 )
@@ -25,14 +30,58 @@ class EnrolledSlot(BaseModel):
 
 
 @router.get("/enrolment-recordings", response_model=list[EnrolledSlot])
-def download_enrolment_recordings(db: Session = Depends(get_db)) -> list[EnrolledSlot]:
+def download_enrolment_recordings(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> list[EnrolledSlot]:
     """Every enrolled user's recordings with their slots, for the lock's rebuild (ADR 0005)."""
-    return [EnrolledSlot(slot=slot, recordings=csvs) for slot, csvs in enrolled_recordings(db).items()]
+    recordings = enrolled_recordings(db)
+    # Remember which slots were sent; they are only marked synced once REBUILD DONE arrives.
+    request.app.state.lock_state.note_rebuild_download(list(recordings.keys()))
+    return [EnrolledSlot(slot=slot, recordings=csvs) for slot, csvs in recordings.items()]
 
 
 class StoredRecording(BaseModel):
     slot: int
     take: int
+
+
+async def _notify_take_result(
+    request: Request,
+    *,
+    slot: int,
+    take: int,
+    take_status: str,
+    recordings_stored: int,
+    duration_seconds: float | None = None,
+    reason: str | None = None,
+) -> None:
+    """Record safe per-take status (no samples) and notify only the enrolling user over WebSocket."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    owner_user_id = await request.app.state.gesture_capture.record_take_feedback(
+        slot,
+        take,
+        status=take_status,
+        duration_seconds=duration_seconds,
+        reason=reason,
+        timestamp=now_iso,
+    )
+    if owner_user_id is None:
+        return
+    await request.app.state.ws_hub.broadcast(
+        {
+            "type": "enrolment_take",
+            "user_id": str(owner_user_id),
+            "slot": slot,
+            "take": take,
+            "status": take_status,
+            "duration_seconds": duration_seconds,
+            "reason": reason,
+            "recordings_stored": recordings_stored,
+            "completed": recordings_stored == RECORDINGS_PER_ENROLMENT,
+            "timestamp": now_iso,
+        }
+    )
 
 
 @router.put("/enrolment-recordings/{slot}/{take}", response_model=StoredRecording)
@@ -51,14 +100,29 @@ async def upload_enrolment_recording(
     no_enrolment = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No open enrolment for this slot")
     if await request.app.state.gesture_capture.enrolment_slot_holding_wand() != slot:
         raise no_enrolment
+
+    async def refuse(code: int, reason: str) -> NoReturn:
+        await _notify_take_result(
+            request,
+            slot=slot,
+            take=take,
+            take_status="refused",
+            recordings_stored=recordings_in(db, slot),
+            reason=reason,
+        )
+        raise HTTPException(status_code=code, detail=reason)
+
     body = await request.body()
     if len(body) > MAX_RECORDING_BYTES:
-        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Recording too long")
+        await refuse(status.HTTP_413_CONTENT_TOO_LARGE, "Recording too long")
     try:
         csv_text = body.decode("ascii")
+    except UnicodeDecodeError:
+        await refuse(status.HTTP_422_UNPROCESSABLE_CONTENT, "Recording must be valid ASCII CSV")
+    try:
         check_recording(csv_text)
-    except ValueError as exc:  # UnicodeDecodeError included
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
+    except ValueError as exc:
+        await refuse(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
     # Locking the slot's row serialises this with retiring it and with a resend of the same take.
     enrolment = db.get(Enrolment, slot, with_for_update=True)
@@ -69,12 +133,23 @@ async def upload_enrolment_recording(
         db.add(EnrolmentRecording(slot=slot, take=take, csv=csv_text))
     else:
         recording.csv = csv_text
+    clear_slot_sync(db, slot)
+    request.app.state.lock_state.discard_pending_rebuild_slot(slot)
     db.flush()
+    stored_count = recordings_in(db, slot)
     # The new gesture is complete: only now does the user's earlier one stop working (ADR 0012).
-    retired = recordings_in(db, slot) == RECORDINGS_PER_ENROLMENT and retire_secret_gesture(
+    retired = stored_count == RECORDINGS_PER_ENROLMENT and retire_secret_gesture(
         db, enrolment.user_id, keep_slot=slot
     )
     db.commit()
     if retired:
         request.app.state.mqtt_bridge.publish_retired_slots()
+    await _notify_take_result(
+        request,
+        slot=slot,
+        take=take,
+        take_status="accepted",
+        recordings_stored=stored_count,
+        duration_seconds=recording_duration_seconds(csv_text),
+    )
     return StoredRecording(slot=slot, take=take)

@@ -17,6 +17,11 @@ class UserDetail(BaseModel):
     updated_at: datetime
 
 
+class AdminUserDetail(UserDetail):
+    enrolled: bool = False
+    lock_rebuilt: bool = False
+
+
 class UpdateProfileRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=256)
     new_username: str | None = Field(default=None, min_length=1, max_length=64)

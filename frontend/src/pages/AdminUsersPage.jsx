@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertCircle, Loader2, RefreshCw, Shield, Trash2, User } from "lucide-react";
 
+import EnrolmentStatusBadge from "../components/EnrolmentStatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
 
@@ -101,6 +102,7 @@ export default function AdminUsersPage() {
               >
                 <th className="px-5 py-3 font-medium">Username</th>
                 <th className="px-5 py-3 font-medium">Role</th>
+                <th className="px-5 py-3 font-medium">Secret Gesture</th>
                 <th className="px-5 py-3 font-medium">Created</th>
                 <th className="px-5 py-3 text-right font-medium">Actions</th>
               </tr>
@@ -108,13 +110,13 @@ export default function AdminUsersPage() {
             <tbody className="divide-y" style={{ borderColor: "var(--border)" }}>
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  <td colSpan={5} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                     Loading users...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  <td colSpan={5} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                     No users found.
                   </td>
                 </tr>
@@ -154,6 +156,13 @@ export default function AdminUsersPage() {
                           )}
                           {item.role}
                         </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <EnrolmentStatusBadge
+                          enrolled={Boolean(item.enrolled)}
+                          lockRebuilt={Boolean(item.lock_rebuilt)}
+                          compact
+                        />
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs" style={{ color: "var(--text-muted)" }}>
                         {formatDateTime(item.created_at)}

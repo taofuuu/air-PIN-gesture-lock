@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import secrets
 import time
@@ -19,6 +19,7 @@ class ActiveCapture:
     expires_monotonic: float
     expires_at: datetime
     enrolment_slot: int | None = None  # set while this reservation is an enrolment (ADR 0009)
+    take_feedback: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 class GestureCaptureManager:
@@ -73,6 +74,42 @@ class GestureCaptureManager:
             if self._is_expired(self._active):
                 return None
             return self._active.enrolment_slot
+
+    async def active_snapshot(self) -> dict[str, Any] | None:
+        """Return safe metadata about the live wand reservation, if any (never the capture token)."""
+        async with self._lock:
+            if self._is_expired(self._active):
+                return None
+            assert self._active is not None
+            return {
+                "owner_user_id": self._active.owner_user_id,
+                "enrolment_slot": self._active.enrolment_slot,
+                "expires_at": self._active.expires_at,
+                "take_feedback": {k: dict(v) for k, v in self._active.take_feedback.items()},
+            }
+
+    async def record_take_feedback(
+        self,
+        slot: int,
+        take: int,
+        *,
+        status: str,
+        duration_seconds: float | None = None,
+        reason: str | None = None,
+        timestamp: str,
+    ) -> uuid.UUID | None:
+        """Record an accepted or refused take on the active enrolment and return its owning user_id."""
+        async with self._lock:
+            if self._is_expired(self._active) or self._active is None or self._active.enrolment_slot != slot:
+                return None
+            self._active.take_feedback[take] = {
+                "take": take,
+                "status": status,
+                "duration_seconds": duration_seconds,
+                "reason": reason,
+                "timestamp": timestamp,
+            }
+            return self._active.owner_user_id
 
     async def stop_capture(self, token: str) -> bool:
         async with self._lock:

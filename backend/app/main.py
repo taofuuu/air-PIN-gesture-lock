@@ -12,7 +12,7 @@ from app.config import Settings, get_settings
 from app.database import SessionLocal, init_db
 from app.models import UnlockLog
 from app.routers import admin, auth, device, enrolment, gesture_capture, health, lock, users, ws
-from app.services.enrolment import retired_slots, user_for_slot
+from app.services.enrolment import mark_slots_synced_if_complete, retired_slots, user_for_slot
 from app.services.gesture_capture import GestureCaptureManager
 from app.services.lock_state import LockStateTracker
 from app.services.login_guard import LoginGuard
@@ -56,6 +56,36 @@ def create_app(
             state = lock_state.set_device_online(bool(event.get("device_online")))
             event["door_state"] = state["door_state"]
             event["last_updated"] = state["last_updated"].isoformat()
+            return
+
+        def _record_synced(slots: list[int], source_label: str) -> None:
+            if not slots:
+                return
+            db = db_session_factory()
+            try:
+                synced_at = mark_slots_synced_if_complete(db, slots)
+                if synced_at is not None:
+                    db.commit()
+                    _schedule_broadcast(
+                        {
+                            "type": "lock_rebuilt",
+                            "synced_at": synced_at.isoformat(),
+                        }
+                    )
+            except SQLAlchemyError as exc:
+                db.rollback()
+                logger.warning("Failed to record slot sync from %s event: %s", source_label, exc)
+            finally:
+                db.close()
+
+        if event_kind == "rebuild_done":
+            _record_synced(lock_state.take_pending_rebuild_slots(), "REBUILD DONE")
+            return
+
+        if event_kind == "match":
+            slot = event.get("slot")
+            if slot is not None:
+                _record_synced([int(slot)], "MATCH")
             return
 
         if event_kind == "unlock_event":

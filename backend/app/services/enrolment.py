@@ -1,13 +1,16 @@
 """Enrolment recordings and the slots they belong to (ADRs 0005, 0008, 0009, 0012)."""
 
+from datetime import datetime, timezone
+from typing import Any
 import uuid
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import Enrolment, EnrolmentRecording, User
+from app.models import Enrolment, EnrolmentRecording, EnrolmentSyncState, User
 
 RECORDINGS_PER_ENROLMENT = 5
+SAMPLE_RATE_HZ = 100.0
 
 HEADER = "ax,ay,az,gx,gy,gz,btn"
 # Keep in step with ml/collect.py (ADR 0009); #43 raises MAX_SAMPLES to 600 for secret gestures.
@@ -86,12 +89,115 @@ def recordings_in(db: Session, slot: int) -> int:
 
 
 def is_enrolled(db: Session, user_id: uuid.UUID) -> bool:
-    return db.scalar(
-        select(Enrolment.slot).where(Enrolment.user_id == user_id, Enrolment.slot.in_(_complete_slots())).limit(1)
-    ) is not None
+    return user_enrolment_summary(db, user_id)["enrolled"]
 
 
 def user_for_slot(db: Session, slot: int) -> User | None:
     """The user a slot credits; a retired or unknown slot credits nobody (ADR 0008)."""
     enrolment = db.get(Enrolment, slot)
     return db.get(User, enrolment.user_id) if enrolment is not None and enrolment.user_id is not None else None
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def recording_duration_seconds(csv_text: str) -> float:
+    """Gesture duration in seconds from btn=1 rows at 100 Hz; never exposes sample values (ADR 0009)."""
+    gesture_rows = sum(1 for line in csv_text.splitlines()[1:] if line.endswith(",1"))
+    return round(gesture_rows / SAMPLE_RATE_HZ, 2)
+
+
+def takes_metadata_in(db: Session, slot: int) -> dict[int, dict[str, Any]]:
+    """Safe per-take metadata (take number, duration, timestamp) for an enrolment slot; never samples."""
+    rows = db.execute(
+        select(EnrolmentRecording.take, EnrolmentRecording.csv, EnrolmentRecording.updated_at)
+        .where(EnrolmentRecording.slot == slot)
+        .order_by(EnrolmentRecording.take)
+    ).all()
+    return {
+        take: {
+            "duration_seconds": recording_duration_seconds(csv_text),
+            "updated_at": _as_utc(updated_at),
+        }
+        for take, csv_text, updated_at in rows
+    }
+
+
+def mark_slots_synced_if_complete(
+    db: Session,
+    slots: list[int],
+    synced_at: datetime | None = None,
+) -> datetime | None:
+    """Insert EnrolmentSyncState for any complete live slots that do not have one yet. Does not commit."""
+    if not slots:
+        return None
+    complete_slots = list(
+        db.scalars(select(Enrolment.slot).where(Enrolment.slot.in_(slots), Enrolment.slot.in_(_complete_slots())))
+    )
+    if not complete_slots:
+        return None
+    already_synced = set(
+        db.scalars(select(EnrolmentSyncState.slot).where(EnrolmentSyncState.slot.in_(complete_slots)))
+    )
+    new_slots = [s for s in complete_slots if s not in already_synced]
+    if not new_slots:
+        return None
+    now = _as_utc(synced_at) or datetime.now(timezone.utc)
+    for slot in new_slots:
+        db.add(EnrolmentSyncState(slot=slot, synced_at=now))
+    return now
+
+
+def clear_slot_sync(db: Session, slot: int) -> None:
+    """Clear sync state when a take is stored or replaced so the dashboard shows rebuild pending."""
+    db.execute(delete(EnrolmentSyncState).where(EnrolmentSyncState.slot == slot))
+
+
+def enrolment_summaries_by_user(db: Session, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
+    """Single source of truth for enrolled and lock-rebuilt status across one or many users."""
+    empty = {
+        "enrolled": False,
+        "enrolled_at": None,
+        "lock_rebuilt": False,
+        "lock_rebuilt_at": None,
+    }
+    if not user_ids:
+        return {}
+    rows = db.execute(
+        select(
+            Enrolment.user_id,
+            Enrolment.slot,
+            func.max(EnrolmentRecording.updated_at).label("enrolled_at"),
+            EnrolmentSyncState.synced_at,
+        )
+        .join(EnrolmentRecording, EnrolmentRecording.slot == Enrolment.slot)
+        .outerjoin(EnrolmentSyncState, EnrolmentSyncState.slot == Enrolment.slot)
+        .where(Enrolment.user_id.in_(user_ids))
+        .group_by(Enrolment.user_id, Enrolment.slot, EnrolmentSyncState.synced_at)
+        .having(func.count(EnrolmentRecording.take) == RECORDINGS_PER_ENROLMENT)
+        .order_by(Enrolment.slot.desc())
+    ).all()
+
+    result: dict[uuid.UUID, dict[str, Any]] = {uid: dict(empty) for uid in user_ids}
+    seen: set[uuid.UUID] = set()
+    for uid, _slot, enrolled_at, synced_at in rows:
+        if uid is None or uid in seen:
+            continue
+        seen.add(uid)
+        synced_utc = _as_utc(synced_at)
+        result[uid] = {
+            "enrolled": True,
+            "enrolled_at": _as_utc(enrolled_at),
+            "lock_rebuilt": synced_utc is not None,
+            "lock_rebuilt_at": synced_utc,
+        }
+    return result
+
+
+def user_enrolment_summary(db: Session, user_id: uuid.UUID) -> dict[str, Any]:
+    return enrolment_summaries_by_user(db, [user_id])[user_id]

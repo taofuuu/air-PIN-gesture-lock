@@ -38,3 +38,14 @@ class EnrolmentRecording(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class EnrolmentSyncState(Base):
+    """Records when the lock last rebuilt or matched an enrolled slot (ADR 0005, #64)."""
+
+    __tablename__ = "enrolment_sync_states"
+
+    slot: Mapped[int] = mapped_column(
+        Integer, ForeignKey("enrolments.slot", ondelete="CASCADE"), primary_key=True
+    )
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

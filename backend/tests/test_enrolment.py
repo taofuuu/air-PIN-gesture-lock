@@ -336,7 +336,7 @@ def test_no_user_or_admin_response_contains_a_recordings_samples():
             assert sample in _recording(12345) and upload.status_code == 200
             responses.append(upload)
         for headers in (admin, alice):
-            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session",
+            for path in ("/api/users/me", "/api/enrolment", "/api/enrolment/details", "/api/auth/session",
                          "/api/lock/status", "/api/lock/logs", "/api/admin/users"):
                 responses.append(client.get(path, headers=headers))
         assert all(sample not in r.text for r in responses)
@@ -427,3 +427,156 @@ def test_a_remote_open_ends_a_pending_match():
         assert client.post("/api/lock/unlock", headers=admin).status_code == 200
         _wand(client, "UNLOCK OK")  # the remote open's own unlock
         assert _hardware_log(client, admin) == [("UNLOCK_OK", None)]
+
+
+def test_enrolment_details_tracks_takes_refusals_wand_busy_and_lock_rebuild():
+    with _Harness() as client:
+        assert client.get("/api/enrolment/details", headers=DEVICE).status_code == 401
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        bob = _sign_in(client, "bob")
+
+        initial = client.get("/api/enrolment/details", headers=alice)
+        assert initial.status_code == 200
+        body = initial.json()
+        assert body["enrolled"] is False
+        assert body["lock_rebuilt"] is False
+        assert body["enrolling"] is False
+        assert body["wand_busy_by_other"] is False
+        assert body["takes_required"] == 5
+        assert len(body["takes"]) == 5
+        assert all(t["status"] == "pending" for t in body["takes"])
+        assert body["prerequisites"] == {
+            "mqtt_enabled": False,
+            "mqtt_connected": False,
+            "device_online": False,
+            "device_auth_configured": True,
+        }
+
+        # Alice starts enrolment; Bob sees wand_busy_by_other and cannot cancel Alice's reservation.
+        start = client.post("/api/enrolment", headers=alice).json()
+        slot = start["slot"]
+        bob_details = client.get("/api/enrolment/details", headers=bob).json()
+        assert bob_details["enrolling"] is False
+        assert bob_details["wand_busy_by_other"] is True
+        assert bob_details["enrolment_slot"] is None
+
+        assert client.delete("/api/enrolment", headers=bob).status_code == 200
+        assert client.get("/api/enrolment", headers=alice).json()["enrolling"] is True
+
+        # Refused take (too short) is visible on /api/enrolment/details without exposing samples.
+        short_csv = "ax,ay,az,gx,gy,gz,btn\r\n" + "1234,0,0,0,0,0,1\r\n" * 10
+        assert _upload(client, slot, 1, short_csv).status_code == 422
+        after_refusal = client.get("/api/enrolment/details", headers=alice).json()
+        assert after_refusal["recordings_stored"] == 0
+        assert after_refusal["takes"][0]["status"] == "refused"
+        assert after_refusal["takes"][0]["reason"] is not None
+        assert "1234" not in str(after_refusal)
+
+        # Non-ASCII refusal never leaks raw body bytes in detail or feedback.
+        bad_ascii = "ax,ay,az,gx,gy,gz,btn\r\n9999,\xe9,0,0,0,0,1\r\n"
+        bad_res = _upload(client, slot, 1, bad_ascii)
+        assert bad_res.status_code == 422
+        assert "9999" not in bad_res.text
+
+        # Repeating take 1..5 succeeds, records 0.3s duration, and marks enrolled (not yet rebuilt).
+        for take in range(1, 6):
+            assert _upload(client, slot, take, _recording(50 + take)).status_code == 200
+
+        done = client.get("/api/enrolment/details", headers=alice).json()
+        assert done["enrolled"] is True
+        assert done["lock_rebuilt"] is False
+        assert done["recordings_stored"] == 5
+        assert all(t["status"] == "accepted" and t["duration_seconds"] == 0.3 for t in done["takes"])
+        admin_alice = next(u for u in client.get("/api/admin/users", headers=admin).json() if u["username"] == "alice")
+        assert admin_alice["enrolled"] is True
+        assert admin_alice["lock_rebuilt"] is False
+        me_alice = client.get("/api/users/me", headers=alice).json()
+        assert "enrolled" not in me_alice
+        assert "lock_rebuilt" not in me_alice
+
+        # Downloading recordings alone does NOT mark the slot synced (rebuild might fail on the STM32).
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is False
+        admin_alice = next(u for u in client.get("/api/admin/users", headers=admin).json() if u["username"] == "alice")
+        assert admin_alice["lock_rebuilt"] is False
+
+        # Once the lock finishes rebuilding and publishes REBUILD DONE, lock_rebuilt becomes True.
+        _wand(client, "REBUILD DONE")
+        rebuilt = client.get("/api/enrolment/details", headers=alice).json()
+        assert rebuilt["enrolled"] is True
+        assert rebuilt["lock_rebuilt"] is True
+        assert rebuilt["lock_rebuilt_at"] is not None
+        admin_alice = next(u for u in client.get("/api/admin/users", headers=admin).json() if u["username"] == "alice")
+        assert admin_alice["lock_rebuilt"] is True
+
+        # Resending/replacing a take clears lock_rebuilt AND drops the slot from any in-flight rebuild.
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200
+        assert _upload(client, slot, 3, _recording(200)).status_code == 200
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is False
+        _wand(client, "REBUILD DONE")  # belongs to the download before take 3 was replaced
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is False
+
+        # A fresh download + REBUILD DONE marks it synced again.
+        assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200
+        _wand(client, "REBUILD DONE")
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is True
+
+        # Alice cancelling/finishing her own enrolment via DELETE /api/enrolment releases the wand.
+        assert client.delete("/api/enrolment", headers=alice).status_code == 200
+        assert client.get("/api/enrolment", headers=alice).json()["enrolling"] is False
+
+
+def test_enrolment_take_ws_events_are_private_to_enrolling_user_and_never_contain_samples():
+    sample = "12346,-32768,32767"
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        admin_token = admin["Authorization"].split()[1]
+        alice_token = alice["Authorization"].split()[1]
+
+        start = client.post("/api/enrolment", headers=alice).json()
+        slot = start["slot"]
+
+        with client.websocket_connect(f"/ws/events?token={alice_token}") as ws_alice:
+            with client.websocket_connect(f"/ws/events?token={admin_token}") as ws_admin:
+                # 1. Refused take -> only Alice gets enrolment_take
+                short_csv = "ax,ay,az,gx,gy,gz,btn\r\n" + f"{sample},0,0,0,1\r\n" * 5
+                assert _upload(client, slot, 1, short_csv).status_code == 422
+                msg_refused = ws_alice.receive_json()
+                assert msg_refused["type"] == "enrolment_take"
+                assert msg_refused["take"] == 1
+                assert msg_refused["status"] == "refused"
+                assert sample not in str(msg_refused)
+
+                # 2. Accepted takes 1..5 -> Alice gets accepted events with duration only
+                for take in range(1, 6):
+                    assert _upload(client, slot, take, _recording(12345)).status_code == 200
+                    msg_ok = ws_alice.receive_json()
+                    assert msg_ok["type"] == "enrolment_take"
+                    assert msg_ok["take"] == take
+                    assert msg_ok["status"] == "accepted"
+                    assert msg_ok["duration_seconds"] == 0.3
+                    assert msg_ok["recordings_stored"] == take
+                    assert msg_ok["completed"] is (take == 5)
+                    assert sample not in str(msg_ok)
+
+                # 3. Download + REBUILD DONE broadcasts lock_rebuilt to both; admin must NOT have received any enrolment_take
+                assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200
+                _wand(client, "REBUILD DONE")
+                admin_msg = ws_admin.receive_json()
+                alice_rebuilt = ws_alice.receive_json()
+                assert admin_msg["type"] == "lock_rebuilt"
+                assert alice_rebuilt["type"] == "lock_rebuilt"
+                assert sample not in str(admin_msg)
+
+
+def test_match_event_marks_enrolled_slot_as_synced_to_lock():
+    with _Harness() as client:
+        _sign_in(client, "admin")
+        alice = _sign_in(client, "alice")
+        slot = _enrol(client, alice, 10)
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is False
+
+        _wand(client, f"MATCH {slot}", "UNLOCK OK")
+        assert client.get("/api/enrolment/details", headers=alice).json()["lock_rebuilt"] is True
