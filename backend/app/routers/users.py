@@ -16,8 +16,21 @@ from app.services.security import hash_account_password
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
-def serialize_user_detail(user: User) -> UserDetail:
-    return UserDetail.model_validate(user)
+def serialize_user_detail(
+    user: User,
+    *,
+    enrolled: bool = False,
+    lock_rebuilt: bool = False,
+) -> UserDetail:
+    return UserDetail(
+        id=user.id,
+        username=user.username,
+        role=user.role,
+        enrolled=enrolled,
+        lock_rebuilt=lock_rebuilt,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+    )
 
 
 def ensure_other_admin_remains(db: Session, target: User) -> None:

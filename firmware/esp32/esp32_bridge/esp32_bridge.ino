@@ -26,7 +26,7 @@
  *   Rebuild download (STM32 -> ESP32 -> HTTPS GET /api/device/enrolment-recordings -> STM32):
  *     STM32 -> ESP32:  REBUILD
  *     ESP32 -> STM32:  REC <slot> <take> <rows> ... END <crc32>   (waits 10 s for REC OK, up to 2 retries)
- *                      REBUILD DONE   (all takes acknowledged)
+ *                      REBUILD DONE   (all takes acknowledged; also published on wand/events)
  *                      REBUILD FAIL   (TLS/auth/HTTP error or take failed after retries)
  *
  * Standalone testing without STM32:
@@ -148,6 +148,25 @@ static void queueForReplay(const char *line, const char *origin)
     Serial.printf("[%s] Replay queue full, oldest event lost\n", origin);
   }
   Serial.printf("[%s] Queued for replay: %s\n", origin, line);
+}
+
+static void publishWandEvent(const char *line, const char *origin)
+{
+  /* Queue while the broker is away, and keep queueing while a replay is still pending, so the
+     backend sees the events in the order the wand produced them (#54, ADR 0010) */
+  if (!mqttClient.connected() || event_queue_count(&eventQueue) > 0)
+  {
+    queueForReplay(line, origin);
+    return;
+  }
+
+  bool ok = mqttClient.publish(MQTT_TOPIC_EVENTS, line, false);
+  Serial.printf("[%s -> MQTT %s] %s (%s)\n", origin, MQTT_TOPIC_EVENTS, line, ok ? "OK" : "FAIL");
+  if (!ok)
+  {
+    queueForReplay(line, origin);
+    event_queue_note_failure(&eventQueue, millis());
+  }
 }
 
 /* Resend what the broker missed, oldest first, dropping whatever went stale while it was away */
@@ -589,11 +608,15 @@ static void runRebuildDownload(const char *origin)
     Serial.printf("[REBUILD] Completed cleanly (%d takes transferred)\n", jsonStream.total_takes);
   }
   sendRebuildResult(ok);
-  if (ok && mqttClient.connected())
+  if (ok)
   {
-    /* The broker resends the retained list (MQTT 3.1.1 s3.8.4), so a FORGET for a slot
-       deleted mid-rebuild lands after its takes rather than before them. */
-    mqttClient.subscribe(MQTT_TOPIC_RETIRED, 1);
+    publishWandEvent("REBUILD DONE", "REBUILD");
+    if (mqttClient.connected())
+    {
+      /* The broker resends the retained list (MQTT 3.1.1 s3.8.4), so a FORGET for a slot
+         deleted mid-rebuild lands after its takes rather than before them. */
+      mqttClient.subscribe(MQTT_TOPIC_RETIRED, 1);
+    }
   }
 }
 
@@ -655,21 +678,7 @@ static void handleWandLine(const char *rawLine, const char *origin)
     return;
   }
 
-  /* Queue while the broker is away, and keep queueing while a replay is still pending, so the
-     backend sees the events in the order the wand produced them (#54, ADR 0010) */
-  if (!mqttClient.connected() || event_queue_count(&eventQueue) > 0)
-  {
-    queueForReplay(line, origin);
-    return;
-  }
-
-  bool ok = mqttClient.publish(MQTT_TOPIC_EVENTS, line, false);
-  Serial.printf("[%s -> MQTT %s] %s (%s)\n", origin, MQTT_TOPIC_EVENTS, line, ok ? "OK" : "FAIL");
-  if (!ok)
-  {
-    queueForReplay(line, origin);
-    event_queue_note_failure(&eventQueue, millis());
-  }
+  publishWandEvent(line, origin);
 }
 
 static void pollStreamLines(

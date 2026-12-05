@@ -9,7 +9,7 @@ from app.dependencies import require_admin
 from app.models import User
 from app.routers.users import ensure_other_admin_remains, serialize_user_detail
 from app.schemas.users import DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
-from app.services.enrolment import retire_secret_gesture
+from app.services.enrolment import enrolment_summaries_by_user, retire_secret_gesture
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -23,7 +23,15 @@ def list_all_users(
         select(User)
         .order_by(User.created_at.desc(), User.username.asc())
     ).all()
-    return [serialize_user_detail(u) for u in users]
+    summaries = enrolment_summaries_by_user(db, [u.id for u in users])
+    return [
+        serialize_user_detail(
+            u,
+            enrolled=summaries[u.id]["enrolled"],
+            lock_rebuilt=summaries[u.id]["lock_rebuilt"],
+        )
+        for u in users
+    ]
 
 
 @router.patch("/users/{user_id}", response_model=UserDetail)

@@ -224,6 +224,7 @@ def test_expired_token_returns_401(api_client):
 def test_wand_event_parsers_handle_all_protocol_messages():
     assert parse_wand_event("UNLOCK OK")["event_type"] == "UNLOCK_OK"
     assert parse_wand_event("UNLOCK FAIL")["event_type"] == "UNLOCK_FAIL"
+    assert parse_wand_event("REBUILD DONE")["type"] == "rebuild_done"
     assert parse_wand_event("GARBAGE") is None
     assert parse_wand_event("GESTURE 0") is None  # the four-stroke lock's line is gone (#69)
     assert parse_device_status("online")["device_online"] is True

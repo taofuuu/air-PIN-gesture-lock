@@ -47,6 +47,9 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
     if text == "UNSURE":  # not an attempt, so never logged; parsed only so it ends a pending MATCH
         return {"type": "unsure", "timestamp": now_iso}
 
+    if text == "REBUILD DONE":  # lock finished rebuilding flash from the downloaded recordings
+        return {"type": "rebuild_done", "timestamp": now_iso}
+
     if text == "UNLOCK OK":
         return {
             "type": "unlock_event",
@@ -138,6 +141,10 @@ class MqttBridgeService:
             finally:
                 self._client = None
 
+    @property
+    def is_connected(self) -> bool:
+        return self._client is not None and self._client.is_connected()
+
     def publish_command(self, command: str) -> bool:
         if self._client is None or not self._client.is_connected():
             return False
@@ -183,8 +190,8 @@ class MqttBridgeService:
                 logger.warning("Error in MQTT event callback: %s", exc)
 
         if self._loop is not None and self._loop.is_running():
-            # match and unsure only feed _pair_match; broadcast, they would tell every user when each slot is at the door
-            if event.get("type") not in ("match", "unsure"):
+            # match, unsure and rebuild_done are internal signals; lock_rebuilt is broadcast separately
+            if event.get("type") not in ("match", "unsure", "rebuild_done"):
                 asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
 

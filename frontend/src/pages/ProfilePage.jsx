@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { AlertCircle, CheckCircle2, Loader2, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { AlertCircle, CheckCircle2, Loader2, Trash2, Wand2 } from "lucide-react";
 
+import EnrolmentStatusBadge from "../components/EnrolmentStatusBadge";
 import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
@@ -23,6 +24,29 @@ export default function ProfilePage() {
   // ---- Delete account state ----
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // ---- Enrolment status ----
+  const [enrolmentInfo, setEnrolmentInfo] = useState({
+    enrolled: false,
+    lock_rebuilt: false,
+  });
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getEnrolmentDetails()
+      .then((data) => {
+        if (!active) return;
+        setEnrolmentInfo({
+          enrolled: Boolean(data.enrolled),
+          lock_rebuilt: Boolean(data.lock_rebuilt),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const usernameChanged = newUsername.trim() !== "" && newUsername.trim() !== user?.username;
   const passwordChanged = newPassword.length > 0;
@@ -79,7 +103,7 @@ export default function ProfilePage() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Profile</h1>
         <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-          Manage your web login credentials.
+          Manage your web login credentials and check your secret gesture status.
         </p>
       </div>
 
@@ -102,6 +126,25 @@ export default function ProfilePage() {
             >
               {user?.role}
             </span>
+          </div>
+          <div
+            className="flex items-center justify-between py-3"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <span style={{ color: "var(--text-muted)" }}>Secret Gesture</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <EnrolmentStatusBadge
+                enrolled={enrolmentInfo.enrolled}
+                lockRebuilt={enrolmentInfo.lock_rebuilt}
+              />
+              <Link
+                to="/enrol"
+                className="btn-outline inline-flex items-center gap-1.5 px-2.5 py-1 text-xs"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {enrolmentInfo.enrolled ? "Re-enrol" : "Enrol"}
+              </Link>
+            </div>
           </div>
           <div
             className="flex items-center justify-between py-3"

@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Lock, LogOut, ShieldCheck, UserCog } from "lucide-react";
+import { LayoutDashboard, Lock, LogOut, ShieldCheck, UserCog, Wand2 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
 import ThemeSwitcher from "./ThemeSwitcher";
@@ -15,6 +15,7 @@ export default function Layout() {
 
   const navItems = [
     { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+    { to: "/enrol", label: "Enrol", icon: Wand2 },
     { to: "/profile", label: "Profile", icon: UserCog },
     ...(user?.role === "admin" ? [{ to: "/admin", label: "Users", icon: ShieldCheck }] : []),
   ];

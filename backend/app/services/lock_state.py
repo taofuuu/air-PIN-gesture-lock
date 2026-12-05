@@ -20,6 +20,7 @@ class LockStateTracker:
         self._unlock_duration_seconds = unlock_duration_seconds
         self._on_state_change = on_state_change
         self._relock_timer: threading.Timer | None = None
+        self._pending_rebuild_slots: set[int] = set()
 
     def set_on_state_change(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
         with self._lock:
@@ -57,6 +58,23 @@ class LockStateTracker:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return self._snapshot_locked()
+
+    def note_rebuild_download(self, slots: list[int]) -> None:
+        """Remember which slots were sent to the lock until REBUILD DONE confirms the rebuild."""
+        with self._lock:
+            self._pending_rebuild_slots = set(slots)
+
+    def discard_pending_rebuild_slot(self, slot: int) -> None:
+        """Drop a slot if one of its takes is replaced after a rebuild download began."""
+        with self._lock:
+            self._pending_rebuild_slots.discard(slot)
+
+    def take_pending_rebuild_slots(self) -> list[int]:
+        """Pop the slots from the latest rebuild download when REBUILD DONE arrives."""
+        with self._lock:
+            slots = sorted(self._pending_rebuild_slots)
+            self._pending_rebuild_slots.clear()
+            return slots
 
     def stop(self) -> None:
         with self._lock:
