@@ -113,7 +113,6 @@ export const api = {
   logout: () => apiRequest("/api/auth/logout", { method: "POST", auth: true }),
   getSession: () => apiRequest("/api/auth/session", { auth: true }),
 
-  getEnrolmentStatus: () => apiRequest("/api/enrolment", { auth: true }),
   getEnrolmentDetails: () => apiRequest("/api/enrolment/details", { auth: true }),
   startEnrolment: () => apiRequest("/api/enrolment", { method: "POST", auth: true }),
   cancelEnrolment: () => apiRequest("/api/enrolment", { method: "DELETE", auth: true }),

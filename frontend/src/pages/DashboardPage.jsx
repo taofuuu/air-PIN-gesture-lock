@@ -47,8 +47,8 @@ export default function DashboardPage() {
     last_updated: null,
   });
   const [enrolmentInfo, setEnrolmentInfo] = useState({
-    enrolled: Boolean(user?.enrolled),
-    lock_rebuilt: Boolean(user?.lock_rebuilt),
+    enrolled: false,
+    lock_rebuilt: false,
     lock_rebuilt_at: null,
   });
   const [logs, setLogs] = useState([]);

@@ -44,14 +44,6 @@ class EnrolmentTakeStatus(BaseModel):
     updated_at: datetime | None = None
 
 
-class EnrolmentLastTakeEvent(BaseModel):
-    take: int
-    status: Literal["accepted", "refused"]
-    duration_seconds: float | None = None
-    reason: str | None = None
-    timestamp: str
-
-
 class EnrolmentPrerequisites(BaseModel):
     mqtt_enabled: bool
     mqtt_connected: bool
@@ -65,14 +57,12 @@ class EnrolmentDetailsResponse(BaseModel):
     lock_rebuilt: bool
     lock_rebuilt_at: datetime | None = None
     enrolling: bool
-    wand_busy: bool
     wand_busy_by_other: bool
     enrolment_slot: int | None = None
     expires_at: datetime | None = None
     takes_required: int = RECORDINGS_PER_ENROLMENT
     recordings_stored: int
     takes: list[EnrolmentTakeStatus]
-    last_take_event: EnrolmentLastTakeEvent | None = None
     prerequisites: EnrolmentPrerequisites
 
 
@@ -136,13 +126,11 @@ async def get_enrolment_details(
     summary = user_enrolment_summary(db, session.user_id)
     active = await request.app.state.gesture_capture.active_snapshot()
 
-    wand_busy = active is not None
     enrolling = False
     enrolment_slot: int | None = None
     expires_at: datetime | None = None
     stored_takes: dict[int, dict] = {}
     feedback_by_take: dict[int, dict] = {}
-    last_take_event: EnrolmentLastTakeEvent | None = None
 
     if active is not None and active["owner_user_id"] == session.user_id and active["enrolment_slot"] is not None:
         open_enrolment = db.get(Enrolment, active["enrolment_slot"])
@@ -152,10 +140,8 @@ async def get_enrolment_details(
             expires_at = active["expires_at"]
             stored_takes = takes_metadata_in(db, enrolment_slot)
             feedback_by_take = active["take_feedback"]
-            if active["last_take_event"] is not None:
-                last_take_event = EnrolmentLastTakeEvent(**active["last_take_event"])
 
-    wand_busy_by_other = wand_busy and not enrolling
+    wand_busy_by_other = active is not None and not enrolling
 
     takes: list[EnrolmentTakeStatus] = []
     for take_num in range(1, RECORDINGS_PER_ENROLMENT + 1):
@@ -199,14 +185,12 @@ async def get_enrolment_details(
         lock_rebuilt=summary["lock_rebuilt"],
         lock_rebuilt_at=summary["lock_rebuilt_at"],
         enrolling=enrolling,
-        wand_busy=wand_busy,
         wand_busy_by_other=wand_busy_by_other,
         enrolment_slot=enrolment_slot,
         expires_at=expires_at,
         takes_required=RECORDINGS_PER_ENROLMENT,
         recordings_stored=len(stored_takes),
         takes=takes,
-        last_take_event=last_take_event,
         prerequisites=prerequisites,
     )
 

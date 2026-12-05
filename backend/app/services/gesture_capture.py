@@ -20,7 +20,6 @@ class ActiveCapture:
     expires_at: datetime
     enrolment_slot: int | None = None  # set while this reservation is an enrolment (ADR 0009)
     take_feedback: dict[int, dict[str, Any]] = field(default_factory=dict)
-    last_take_event: dict[str, Any] | None = None
 
 
 class GestureCaptureManager:
@@ -84,13 +83,9 @@ class GestureCaptureManager:
             assert self._active is not None
             return {
                 "owner_user_id": self._active.owner_user_id,
-                "owner_token_id": self._active.owner_token_id,
                 "enrolment_slot": self._active.enrolment_slot,
                 "expires_at": self._active.expires_at,
                 "take_feedback": {k: dict(v) for k, v in self._active.take_feedback.items()},
-                "last_take_event": dict(self._active.last_take_event)
-                if self._active.last_take_event is not None
-                else None,
             }
 
     async def record_take_feedback(
@@ -107,15 +102,13 @@ class GestureCaptureManager:
         async with self._lock:
             if self._is_expired(self._active) or self._active is None or self._active.enrolment_slot != slot:
                 return None
-            entry = {
+            self._active.take_feedback[take] = {
                 "take": take,
                 "status": status,
                 "duration_seconds": duration_seconds,
                 "reason": reason,
                 "timestamp": timestamp,
             }
-            self._active.take_feedback[take] = entry
-            self._active.last_take_event = dict(entry)
             return self._active.owner_user_id
 
     async def stop_capture(self, token: str) -> bool:

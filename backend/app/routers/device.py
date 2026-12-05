@@ -1,6 +1,7 @@
 """Endpoints for the lock itself, behind its device token and nothing else (ADR 0011)."""
 
 from datetime import datetime, timezone
+from typing import NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from pydantic import BaseModel
@@ -15,7 +16,6 @@ from app.services.enrolment import (
     check_recording,
     clear_slot_sync,
     enrolled_recordings,
-    mark_slots_synced,
     recording_duration_seconds,
     recordings_in,
     retire_secret_gesture,
@@ -30,21 +30,14 @@ class EnrolledSlot(BaseModel):
 
 
 @router.get("/enrolment-recordings", response_model=list[EnrolledSlot])
-async def download_enrolment_recordings(
+def download_enrolment_recordings(
     request: Request,
     db: Session = Depends(get_db),
 ) -> list[EnrolledSlot]:
     """Every enrolled user's recordings with their slots, for the lock's rebuild (ADR 0005)."""
     recordings = enrolled_recordings(db)
-    if recordings:
-        synced_at = mark_slots_synced(db, list(recordings.keys()))
-        db.commit()
-        await request.app.state.ws_hub.broadcast(
-            {
-                "type": "lock_rebuilt",
-                "synced_at": synced_at.isoformat(),
-            }
-        )
+    # Remember which slots were sent; they are only marked synced once REBUILD DONE arrives.
+    request.app.state.lock_state.note_rebuild_download(list(recordings.keys()))
     return [EnrolledSlot(slot=slot, recordings=csvs) for slot, csvs in recordings.items()]
 
 
@@ -107,9 +100,8 @@ async def upload_enrolment_recording(
     no_enrolment = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No open enrolment for this slot")
     if await request.app.state.gesture_capture.enrolment_slot_holding_wand() != slot:
         raise no_enrolment
-    body = await request.body()
-    if len(body) > MAX_RECORDING_BYTES:
-        reason = "Recording too long"
+
+    async def refuse(code: int, reason: str) -> NoReturn:
         await _notify_take_result(
             request,
             slot=slot,
@@ -118,33 +110,19 @@ async def upload_enrolment_recording(
             recordings_stored=recordings_in(db, slot),
             reason=reason,
         )
-        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=reason)
+        raise HTTPException(status_code=code, detail=reason)
+
+    body = await request.body()
+    if len(body) > MAX_RECORDING_BYTES:
+        await refuse(status.HTTP_413_CONTENT_TOO_LARGE, "Recording too long")
     try:
         csv_text = body.decode("ascii")
     except UnicodeDecodeError:
-        reason = "Recording must be valid ASCII CSV"
-        await _notify_take_result(
-            request,
-            slot=slot,
-            take=take,
-            take_status="refused",
-            recordings_stored=recordings_in(db, slot),
-            reason=reason,
-        )
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=reason) from None
+        await refuse(status.HTTP_422_UNPROCESSABLE_CONTENT, "Recording must be valid ASCII CSV")
     try:
         check_recording(csv_text)
     except ValueError as exc:
-        reason = str(exc)
-        await _notify_take_result(
-            request,
-            slot=slot,
-            take=take,
-            take_status="refused",
-            recordings_stored=recordings_in(db, slot),
-            reason=reason,
-        )
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=reason) from None
+        await refuse(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
     # Locking the slot's row serialises this with retiring it and with a resend of the same take.
     enrolment = db.get(Enrolment, slot, with_for_update=True)
@@ -156,6 +134,7 @@ async def upload_enrolment_recording(
     else:
         recording.csv = csv_text
     clear_slot_sync(db, slot)
+    request.app.state.lock_state.discard_pending_rebuild_slot(slot)
     db.flush()
     stored_count = recordings_in(db, slot)
     # The new gesture is complete: only now does the user's earlier one stop working (ADR 0012).

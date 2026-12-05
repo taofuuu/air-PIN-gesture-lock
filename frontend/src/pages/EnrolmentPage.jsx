@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 
 import EnrolmentStatusBadge from "../components/EnrolmentStatusBadge";
-import { useAuth } from "../context/AuthContext";
 import { api, getEventsWsUrl, releaseCaptureKeepalive } from "../lib/api";
 
 const CAPTURE_SESSION_KEY = "airpin_active_enrolment_capture";
@@ -81,8 +80,6 @@ function saveStoredCapture(value) {
 }
 
 export default function EnrolmentPage() {
-  const { setUser } = useAuth();
-
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(true);
   const [networkError, setNetworkError] = useState("");
@@ -95,59 +92,37 @@ export default function EnrolmentPage() {
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
   const [captureSession, setCaptureSession] = useState(() => loadStoredCapture());
-  const [completedSnapshot, setCompletedSnapshot] = useState(null); // { slot, takes }
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const captureRef = useRef(captureSession);
   captureRef.current = captureSession;
   const enrollingRef = useRef(false);
   enrollingRef.current = Boolean(details?.enrolling);
-  const autoReleasedSlotRef = useRef(null);
 
-  const syncUserBadges = useCallback(
-    (data) => {
-      if (!data) return;
-      setUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              enrolled: Boolean(data.enrolled),
-              lock_rebuilt: Boolean(data.lock_rebuilt),
-            }
-          : prev
-      );
-    },
-    [setUser]
-  );
+  const fetchDetails = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      const data = await api.getEnrolmentDetails();
+      setDetails(data);
+      setNetworkError("");
 
-  const fetchDetails = useCallback(
-    async ({ silent = false } = {}) => {
-      if (!silent) setLoading(true);
-      try {
-        const data = await api.getEnrolmentDetails();
-        setDetails(data);
-        setNetworkError("");
-        syncUserBadges(data);
-
-        if (!data.enrolling && captureRef.current) {
-          saveStoredCapture(null);
-          setCaptureSession(null);
-        }
-        if (!data.wand_busy_by_other) {
-          setBusyNotice("");
-        }
-      } catch (err) {
-        if (err?.isNetworkError || err?.status === 0) {
-          setNetworkError(err.message || "Cannot reach the backend server.");
-        } else {
-          setActionError(err.message || "Failed to load enrolment status.");
-        }
-      } finally {
-        if (!silent) setLoading(false);
+      if (!data.enrolling && captureRef.current) {
+        saveStoredCapture(null);
+        setCaptureSession(null);
       }
-    },
-    [syncUserBadges]
-  );
+      if (!data.wand_busy_by_other) {
+        setBusyNotice("");
+      }
+    } catch (err) {
+      if (err?.isNetworkError || err?.status === 0) {
+        setNetworkError(err.message || "Cannot reach the backend server.");
+      } else {
+        setActionError(err.message || "Failed to load enrolment status.");
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchDetails();
@@ -271,44 +246,6 @@ export default function EnrolmentPage() {
     return () => clearInterval(timer);
   }, [details?.enrolling, details?.wand_busy_by_other, fetchDetails]);
 
-  // Automatically release the wand once all 5 takes are stored so others are not blocked
-  useEffect(() => {
-    if (
-      !details?.enrolling ||
-      !details?.enrolment_slot ||
-      details.recordings_stored < (details.takes_required || 5)
-    ) {
-      return;
-    }
-    if (autoReleasedSlotRef.current === details.enrolment_slot) return;
-    autoReleasedSlotRef.current = details.enrolment_slot;
-
-    setCompletedSnapshot({
-      slot: details.enrolment_slot,
-      takes: details.takes,
-    });
-
-    const release = async () => {
-      try {
-        if (
-          captureRef.current?.capture_token &&
-          captureRef.current?.slot === details.enrolment_slot
-        ) {
-          await api.stopGestureCapture(captureRef.current.capture_token);
-        } else {
-          await api.cancelEnrolment();
-        }
-      } catch {
-        // Ignore release errors after completion
-      } finally {
-        saveStoredCapture(null);
-        setCaptureSession(null);
-        fetchDetails({ silent: true });
-      }
-    };
-    release();
-  }, [details, fetchDetails]);
-
   // Detect countdown expiry client-side and refresh backend state
   const remainingMs = useMemo(() => {
     if (!details?.enrolling || !details?.expires_at) return 0;
@@ -324,8 +261,6 @@ export default function EnrolmentPage() {
   const handleStartEnrolment = async () => {
     setActionError("");
     setBusyNotice("");
-    setCompletedSnapshot(null);
-    autoReleasedSlotRef.current = null;
     setStarting(true);
     try {
       const res = await api.startEnrolment();
@@ -439,6 +374,7 @@ export default function EnrolmentPage() {
   const takes = details?.takes || [];
   const takesRequired = details?.takes_required || 5;
   const recordingsStored = details?.recordings_stored || 0;
+  const allTakesStored = isEnrolling && recordingsStored >= takesRequired;
   const progressPct = Math.round((recordingsStored / takesRequired) * 100);
 
   // Determine the next take to guide the user through (prioritise repeating any refused take)
@@ -728,57 +664,6 @@ export default function EnrolmentPage() {
         </div>
       )}
 
-      {/* Completed Banner (shown right after finishing 5/5 takes) */}
-      {completedSnapshot && !isEnrolling && (
-        <section
-          className="card p-5 space-y-4"
-          style={{ borderColor: "rgba(34, 197, 94, 0.4)" }}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" style={{ color: "var(--success)" }} />
-              <div>
-                <h2 className="text-sm font-semibold" style={{ color: "var(--success)" }}>
-                  Enrolment complete — all 5 takes stored!
-                </h2>
-                <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                  Slot <span className="font-mono">#{completedSnapshot.slot}</span> is saved in the database and the
-                  wand has been released for other users.
-                </p>
-              </div>
-            </div>
-            {details && (
-              <EnrolmentStatusBadge enrolled={details.enrolled} lockRebuilt={details.lock_rebuilt} />
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {completedSnapshot.takes.map((t) => (
-              <div
-                key={t.take}
-                className="rounded-lg px-3 py-2 text-xs"
-                style={{
-                  backgroundColor: "var(--success-soft)",
-                  color: "var(--success)",
-                }}
-              >
-                <div className="font-semibold">Take {t.take}</div>
-                <div className="mt-0.5 font-mono text-[11px]">
-                  {t.duration_seconds != null ? `${t.duration_seconds.toFixed(2)} s` : "Stored"}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {details && !details.lock_rebuilt && (
-            <p className="text-xs" style={{ color: "var(--warn)" }}>
-              Waiting for the lock to rebuild with your new gesture — this badge will update automatically once the lock
-              downloads the recordings.
-            </p>
-          )}
-        </section>
-      )}
-
       {/* Main Enrolment Workflow Card */}
       <section className="card p-6 space-y-6">
         {!isEnrolling ? (
@@ -852,10 +737,12 @@ export default function EnrolmentPage() {
                   type="button"
                   onClick={handleCancelEnrolment}
                   disabled={cancelling}
-                  className="btn-danger inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer"
+                  className={`${
+                    allTakesStored ? "btn-primary" : "btn-danger"
+                  } inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer`}
                 >
                   {cancelling && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Cancel & Release Wand
+                  {allTakesStored ? "Done, release wand" : "Cancel & Release Wand"}
                 </button>
               </div>
             </div>
@@ -924,6 +811,30 @@ export default function EnrolmentPage() {
                     Take {refusedTake.take} was refused — please repeat Take {refusedTake.take}
                   </p>
                   <p>{describeRefusalReason(refusedTake.reason)}</p>
+                </div>
+              </div>
+            )}
+
+            {/* All 5 Takes Stored Banner (keeps wand open for any take-5 retry until user clicks Done or TTL expires) */}
+            {allTakesStored && !refusedTake && (
+              <div
+                className="flex items-start gap-3 rounded-xl px-4 py-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--success-soft)",
+                  color: "var(--success)",
+                  border: "1px solid rgba(34, 197, 94, 0.4)",
+                }}
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    All {takesRequired} takes are stored!
+                  </p>
+                  <p>
+                    Click <span className="font-semibold">Done, release wand</span> above once the lock finishes
+                    confirming take {takesRequired} so others can use the wand, or let the reservation timer expire
+                    automatically.
+                  </p>
                 </div>
               </div>
             )}
@@ -1063,8 +974,8 @@ export default function EnrolmentPage() {
         >
           <Info className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--warn)" }} />
           <div>
-            Your recordings are safely stored in the database. Once the lock board fetches recordings to rebuild its
-            flash store, the status badge above will automatically change to{" "}
+            Your recordings are safely stored in the database. Once the lock finishes rebuilding its flash store, the
+            status badge above will automatically change to{" "}
             <span className="font-medium" style={{ color: "var(--success)" }}>
               Enrolled · Synced to lock
             </span>
