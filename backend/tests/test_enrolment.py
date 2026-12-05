@@ -491,6 +491,9 @@ def test_enrolment_details_tracks_takes_refusals_wand_busy_and_lock_rebuild():
         admin_alice = next(u for u in client.get("/api/admin/users", headers=admin).json() if u["username"] == "alice")
         assert admin_alice["enrolled"] is True
         assert admin_alice["lock_rebuilt"] is False
+        me_alice = client.get("/api/users/me", headers=alice).json()
+        assert "enrolled" not in me_alice
+        assert "lock_rebuilt" not in me_alice
 
         # Downloading recordings alone does NOT mark the slot synced (rebuild might fail on the STM32).
         assert client.get("/api/device/enrolment-recordings", headers=DEVICE).status_code == 200

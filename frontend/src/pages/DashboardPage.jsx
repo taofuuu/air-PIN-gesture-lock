@@ -46,11 +46,7 @@ export default function DashboardPage() {
     door_state: "locked",
     last_updated: null,
   });
-  const [enrolmentInfo, setEnrolmentInfo] = useState({
-    enrolled: false,
-    lock_rebuilt: false,
-    lock_rebuilt_at: null,
-  });
+  const [enrolmentInfo, setEnrolmentInfo] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
@@ -371,32 +367,42 @@ export default function DashboardPage() {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold">Your Secret Gesture</h2>
-              <EnrolmentStatusBadge
-                enrolled={enrolmentInfo.enrolled}
-                lockRebuilt={enrolmentInfo.lock_rebuilt}
-              />
+              {enrolmentInfo ? (
+                <EnrolmentStatusBadge
+                  enrolled={enrolmentInfo.enrolled}
+                  lockRebuilt={enrolmentInfo.lock_rebuilt}
+                />
+              ) : (
+                <span className="text-xs" style={{ color: "var(--text-subtle)" }}>
+                  Loading...
+                </span>
+              )}
             </div>
             <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-              {enrolmentInfo.enrolled
-                ? enrolmentInfo.lock_rebuilt
-                  ? `Ready on the lock${
-                      enrolmentInfo.lock_rebuilt_at
-                        ? ` (rebuilt ${formatTimestamp(enrolmentInfo.lock_rebuilt_at)})`
-                        : ""
-                    }.`
-                  : "All five takes are stored in the database — waiting for the lock to rebuild with your gesture."
-                : "Enrol five takes of your secret gesture with the wand so the door opens for you."}
+              {!enrolmentInfo
+                ? "Checking secret gesture enrolment status..."
+                : enrolmentInfo.enrolled
+                  ? enrolmentInfo.lock_rebuilt
+                    ? `Ready on the lock${
+                        enrolmentInfo.lock_rebuilt_at
+                          ? ` (rebuilt ${formatTimestamp(enrolmentInfo.lock_rebuilt_at)})`
+                          : ""
+                      }.`
+                    : "All five takes are stored in the database — waiting for the lock to rebuild with your gesture."
+                  : "Enrol five takes of your secret gesture with the wand so the door opens for you."}
             </p>
           </div>
         </div>
 
-        <Link
-          to="/enrol"
-          className="btn-outline inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs shrink-0"
-        >
-          {enrolmentInfo.enrolled ? "Manage / Re-enrol" : "Enrol Secret Gesture"}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        {enrolmentInfo && (
+          <Link
+            to="/enrol"
+            className="btn-outline inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs shrink-0"
+          >
+            {enrolmentInfo.enrolled ? "Manage / Re-enrol" : "Enrol Secret Gesture"}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
       </section>
 
       {/* Unlock History Logs Table */}

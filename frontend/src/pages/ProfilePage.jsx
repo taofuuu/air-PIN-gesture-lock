@@ -26,10 +26,7 @@ export default function ProfilePage() {
   const [deleting, setDeleting] = useState(false);
 
   // ---- Enrolment status ----
-  const [enrolmentInfo, setEnrolmentInfo] = useState({
-    enrolled: false,
-    lock_rebuilt: false,
-  });
+  const [enrolmentInfo, setEnrolmentInfo] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -133,17 +130,25 @@ export default function ProfilePage() {
           >
             <span style={{ color: "var(--text-muted)" }}>Secret Gesture</span>
             <div className="flex flex-wrap items-center gap-2.5">
-              <EnrolmentStatusBadge
-                enrolled={enrolmentInfo.enrolled}
-                lockRebuilt={enrolmentInfo.lock_rebuilt}
-              />
-              <Link
-                to="/enrol"
-                className="btn-outline inline-flex items-center gap-1.5 px-2.5 py-1 text-xs"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                {enrolmentInfo.enrolled ? "Re-enrol" : "Enrol"}
-              </Link>
+              {enrolmentInfo ? (
+                <>
+                  <EnrolmentStatusBadge
+                    enrolled={enrolmentInfo.enrolled}
+                    lockRebuilt={enrolmentInfo.lock_rebuilt}
+                  />
+                  <Link
+                    to="/enrol"
+                    className="btn-outline inline-flex items-center gap-1.5 px-2.5 py-1 text-xs"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    {enrolmentInfo.enrolled ? "Re-enrol" : "Enrol"}
+                  </Link>
+                </>
+              ) : (
+                <span className="text-xs" style={{ color: "var(--text-subtle)" }}>
+                  Loading...
+                </span>
+              )}
             </div>
           </div>
           <div

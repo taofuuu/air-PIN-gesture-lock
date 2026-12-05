@@ -8,25 +8,29 @@ from app.database import get_db
 from app.dependencies import require_admin
 from app.models import User
 from app.routers.users import ensure_other_admin_remains, serialize_user_detail
-from app.schemas.users import DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
+from app.schemas.users import AdminUserDetail, DeleteAccountResponse, UpdateUserRoleRequest, UserDetail
 from app.services.enrolment import enrolment_summaries_by_user, retire_secret_gesture
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
-@router.get("/users", response_model=list[UserDetail])
+@router.get("/users", response_model=list[AdminUserDetail])
 def list_all_users(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
-) -> list[UserDetail]:
+) -> list[AdminUserDetail]:
     users = db.scalars(
         select(User)
         .order_by(User.created_at.desc(), User.username.asc())
     ).all()
     summaries = enrolment_summaries_by_user(db, [u.id for u in users])
     return [
-        serialize_user_detail(
-            u,
+        AdminUserDetail(
+            id=u.id,
+            username=u.username,
+            role=u.role,
+            created_at=u.created_at,
+            updated_at=u.updated_at,
             enrolled=summaries[u.id]["enrolled"],
             lock_rebuilt=summaries[u.id]["lock_rebuilt"],
         )
