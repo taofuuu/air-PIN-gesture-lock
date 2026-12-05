@@ -1,5 +1,5 @@
 ---
-Status: accepted
+Status: superseded by ADR 0006
 ---
 
 # Classifier first, embedding + templates later

@@ -10,7 +10,6 @@ from check_recordings import compare, dtw_many
 from collect import asked, recordings, save, wrong_way
 from dataset import Recording, load, read
 from lock import POINTS, dtw
-from train import GRAVITY_SAMPLES, MAX_SAMPLES, one_movement, preprocess
 
 
 def line(btn, v=0):
@@ -95,46 +94,6 @@ def rolled(rows, degrees):
     for y, z in ((1, 2), (4, 5)):  # accel, then gyro
         out[:, y], out[:, z] = c * rows[:, y] + s * rows[:, z], c * rows[:, z] - s * rows[:, y]
     return out.round().astype(np.int16)
-
-
-class Preprocess(unittest.TestCase):
-    samples = np.random.default_rng(0).integers(-9000, 9000, (60, 6)).astype(np.int16)
-    samples[:GRAVITY_SAMPLES] = [300, 0, 8192, 0, 0, 0]  # the hold starts with the wand still
-
-    def rec(self, samples):
-        return Recording("up", "toa", samples[:0], samples, Path("x.csv"))
-
-    def test_undoes_twist_in_either_direction(self):
-        straight = preprocess(self.rec(self.samples))
-        for degrees in (-70, 45, 90):
-            np.testing.assert_allclose(preprocess(self.rec(rolled(self.samples, degrees))), straight, atol=1e-3)
-
-    def test_scales_and_pads_to_the_recording_buffer(self):
-        x = preprocess(self.rec(self.samples))
-        self.assertEqual(x.shape, (6, MAX_SAMPLES))
-        np.testing.assert_allclose(x[:, 0], self.samples[0] / 32768)
-        self.assertFalse(x[:, 60:].any())
-
-    def test_keeps_the_first_2_s_of_a_longer_hold_as_gesture_c_does(self):
-        long = np.tile(self.samples, (600 // len(self.samples) + 1, 1))[:600]  # 6 s at 100 Hz
-        np.testing.assert_array_equal(preprocess(self.rec(long)), preprocess(self.rec(long[:MAX_SAMPLES])))
-
-
-class OneMovement(unittest.TestCase):
-    def check(self, gz_deg_per_s, expected):
-        """gz_deg_per_s holds one 0.1 s stretch of rotation per entry."""
-        x = np.zeros((1, 6, MAX_SAMPLES), np.float32)
-        x[0, 5, :10 * len(gz_deg_per_s)] = np.repeat(gz_deg_per_s, 10) / 500
-        self.assertEqual(one_movement(x)[0], expected)
-
-    def test_a_stroke_passes(self):
-        self.check([300, 100], True)   # 40 degrees, one way
-
-    def test_a_wiggle_fails(self):
-        self.check([300, -100, 300, -200], False)  # travels 90 degrees, ends 30 from the start
-
-    def test_a_still_press_fails(self):
-        self.check([20, 20, 20], False)  # sensor drift: straight, but only 6 degrees
 
 
 if __name__ == "__main__":

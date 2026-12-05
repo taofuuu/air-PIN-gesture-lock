@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_admin
@@ -21,7 +21,6 @@ def list_all_users(
 ) -> list[UserDetail]:
     users = db.scalars(
         select(User)
-        .options(joinedload(User.lock_pin))
         .order_by(User.created_at.desc(), User.username.asc())
     ).all()
     return [serialize_user_detail(u) for u in users]

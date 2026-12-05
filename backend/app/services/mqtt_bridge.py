@@ -17,10 +17,9 @@ MATCH_PAIRING_SECONDS = 5.0
 
 
 def parse_wand_event(payload: str) -> dict[str, Any] | None:
-    """Parse one line from STM32/ESP32 per STRUCTURE.md interface 4 and ADR 0001.
+    """Parse one line from STM32/ESP32 per STRUCTURE.md interface 4.
 
     Supported payloads:
-      - GESTURE <int>   (plain int; -1 means unsure)
       - UNLOCK OK
       - UNLOCK FAIL
       - MATCH <slot>, NO MATCH, UNSURE   (secret gestures, ADR 0008)
@@ -32,23 +31,10 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
     now_iso = datetime.now(timezone.utc).isoformat()
     parts = text.split()
 
-    if len(parts) == 2 and parts[0] == "GESTURE":
-        try:
-            gesture_id = int(parts[1])
-        except ValueError:
-            logger.warning("Ignoring malformed GESTURE payload: %r", payload)
-            return None
-        return {
-            "type": "gesture",
-            "gesture_id": gesture_id,
-            "unsure": gesture_id == -1,
-            "timestamp": now_iso,
-        }
-
     if len(parts) == 2 and parts[0] == "MATCH" and parts[1].isascii() and parts[1].isdigit():
         return {"type": "match", "slot": int(parts[1]), "timestamp": now_iso}
 
-    if text == "NO MATCH":  # a failed attempt, logged like a refused unlock (ADR 0002, ADR 0006)
+    if text == "NO MATCH":  # a failed attempt, logged like a refused unlock (ADR 0006)
         return {
             "type": "unlock_event",
             "event_type": "UNLOCK_FAIL",
@@ -102,13 +88,11 @@ class MqttBridgeService:
         self,
         settings: Settings,
         ws_hub: WebSocketHub,
-        gesture_capture: Any = None,
         on_parsed_event: Callable[[dict[str, Any]], None] | None = None,
         retired_slots: Callable[[], list[int]] | None = None,
     ) -> None:
         self._settings = settings
         self._ws_hub = ws_hub
-        self._gesture_capture = gesture_capture
         self._on_parsed_event = on_parsed_event
         self._retired_slots = retired_slots
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -182,7 +166,9 @@ class MqttBridgeService:
         event: dict[str, Any] | None = None
         if topic == self._settings.mqtt_topic_events:
             event = parse_wand_event(payload)
-            if event is not None:
+            if event is None:
+                self._pending_match = None  # a MATCH names the user on the very next line, even one we can't read
+            else:
                 self._pair_match(event)
         elif topic == self._settings.mqtt_topic_status:
             event = parse_device_status(payload)
@@ -197,14 +183,8 @@ class MqttBridgeService:
                 logger.warning("Error in MQTT event callback: %s", exc)
 
         if self._loop is not None and self._loop.is_running():
-            if event.get("type") == "gesture":
-                if self._gesture_capture is not None:
-                    asyncio.run_coroutine_threadsafe(
-                        self._gesture_capture.deliver_gesture(event),
-                        self._loop,
-                    )
             # match and unsure only feed _pair_match; broadcast, they would tell every user when each slot is at the door
-            elif event.get("type") not in ("match", "unsure"):
+            if event.get("type") not in ("match", "unsure"):
                 asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
 

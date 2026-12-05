@@ -3,12 +3,11 @@
  *
  * Protocol (STRUCTURE.md interfaces 4 & 5, 115200 8N1, one line per message):
  *   STM32 -> ESP32 -> MQTT (wand/events):
- *     MATCH <slot>     (plain non-negative int, ADR 0008)
+ *     MATCH <slot>     (secret gesture recognised, ADR 0008)
  *     NO MATCH         (failed attempt)
  *     UNSURE           (unreadable gesture, not an attempt)
  *     UNLOCK OK
  *     UNLOCK FAIL
- *     GESTURE <id>     (legacy four-stroke firmware)
  *
  *   MQTT (wand/cmd) -> ESP32 -> STM32:
  *     OPEN             (remote unlock from web dashboard)
@@ -29,6 +28,13 @@
  *     ESP32 -> STM32:  REC <slot> <take> <rows> ... END <crc32>   (waits 10 s for REC OK, up to 2 retries)
  *                      REBUILD DONE   (all takes acknowledged)
  *                      REBUILD FAIL   (TLS/auth/HTTP error or take failed after retries)
+ *
+ * Standalone testing without STM32:
+ *   Open Arduino IDE Serial Monitor at 115200 baud (Newline) and type:
+ *     MATCH 2
+ *     UNLOCK OK
+ *     UNLOCK FAIL
+ *   Lines typed into USB Serial are treated identically to STM32 UART lines.
  */
 
 #include <WiFi.h>
@@ -105,13 +111,6 @@ static bool isValidProtocolLine(const char *line)
       strcmp(line, "NO MATCH") == 0 || strcmp(line, "UNSURE") == 0)
   {
     return true;
-  }
-
-  /* Match "GESTURE <signed integer>" (including -1 for unsure, ADR 0001) */
-  if (strncmp(line, "GESTURE ", 8) == 0)
-  {
-    const char *p = line + 8;
-    return isDigits(*p == '-' ? p + 1 : p);
   }
 
   /* Match "MATCH <slot>", a plain non-negative int (ADR 0008) */

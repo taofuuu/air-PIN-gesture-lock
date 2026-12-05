@@ -2,7 +2,6 @@ import os
 import uuid
 
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 import pytest
 from sqlalchemy.orm import sessionmaker
 from starlette.websockets import WebSocketDisconnect
@@ -10,8 +9,6 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
-from app.models import User, UserLockPin
-from app.schemas.users import UserDetail
 from tests.helpers import force_role
 
 
@@ -75,7 +72,6 @@ def test_get_and_update_own_profile_requires_current_password(api_client):
     me = client.get("/api/users/me", headers=headers)
     assert me.status_code == 200
     assert me.json()["username"] == "alice"
-    assert me.json()["has_wand_pin"] is False
     assert "password" not in me.json()
     assert "password_hash" not in me.json()
 
@@ -162,135 +158,18 @@ def test_wrong_current_account_passwords_on_profile_change_count_towards_the_sig
 
     assert login("alicepass1") == 429
     assert rename("alicepass1") == 429
-    assert (
-        client.put(
-            "/api/users/me/wand-pin",
-            headers=headers,
-            json={"current_password": "alicepass1", "gesture_sequence": [0, 2, 1]},
-        ).status_code
-        == 429
-    )
 
 
-def test_user_can_record_update_and_delete_own_wand_gesture_pin(api_client):
-    client, SessionMaker, _app = api_client
+def test_delete_own_account_revokes_its_sessions(api_client):
+    client, _SessionMaker, _app = api_client
     alice, headers = _register_and_login(client, "alice", "alicepass1", role="user")
-
-    # Initially not configured
-    initial = client.get("/api/users/me/wand-pin", headers=headers)
-    assert initial.status_code == 200
-    assert initial.json()["configured"] is False
-
-    # Rejects wrong account password (403)
-    bad_pw = client.put(
-        "/api/users/me/wand-pin",
-        headers=headers,
-        json={"current_password": "wrongpassword", "gesture_sequence": [0, 2, 1]},
-    )
-    assert bad_pw.status_code == 403
-
-    # Rejects empty or unsure (-1) gesture sequences (422)
-    assert (
-        client.put(
-            "/api/users/me/wand-pin",
-            headers=headers,
-            json={"current_password": "alicepass1", "gesture_sequence": []},
-        ).status_code
-        == 422
-    )
-    assert (
-        client.put(
-            "/api/users/me/wand-pin",
-            headers=headers,
-            json={"current_password": "alicepass1", "gesture_sequence": [0, -1, 2]},
-        ).status_code
-        == 422
-    )
-
-    # Save valid wand gesture PIN
-    saved = client.put(
-        "/api/users/me/wand-pin",
-        headers=headers,
-        json={"current_password": "alicepass1", "gesture_sequence": [0, 2, 1, 3]},
-    )
-    assert saved.status_code == 200
-    body = saved.json()
-    assert body["configured"] is True
-    assert body["gesture_count"] == 4
-    assert "pin_hash" not in body
-    assert "gesture_sequence" not in body
-
-    # Stored as bcrypt hash in user_lock_pins table
-    with SessionMaker() as db:
-        pin_row = db.get(UserLockPin, uuid.UUID(alice["id"]))
-        assert pin_row is not None
-        assert pin_row.pin_hash.startswith("$2b$")
-        assert "0,2,1,3" not in pin_row.pin_hash
-
-    # Profile reflects wand PIN status without exposing hash
-    me = client.get("/api/users/me", headers=headers).json()
-    assert me["has_wand_pin"] is True
-    assert me["wand_pin_length"] == 4
-
-    # Login response includes accurate wand PIN detail without a second request
-    relogin = client.post("/api/auth/login", json={"username": "alice", "password": "alicepass1"})
-    assert relogin.status_code == 200
-    assert relogin.json()["user"]["has_wand_pin"] is True
-    assert relogin.json()["user"]["wand_pin_length"] == 4
-
-    # Updating replaces sequence length
-    updated = client.put(
-        "/api/users/me/wand-pin",
-        headers=headers,
-        json={"current_password": "alicepass1", "gesture_sequence": [1, 1]},
-    )
-    assert updated.status_code == 200
-    assert updated.json()["gesture_count"] == 2
-
-    # Deleting wand PIN requires current_password
-    assert client.delete("/api/users/me/wand-pin", headers=headers).status_code == 422
-    assert (
-        client.request(
-            "DELETE",
-            "/api/users/me/wand-pin",
-            headers=headers,
-            json={"current_password": "wrongpassword"},
-        ).status_code
-        == 403
-    )
-
-    # Deleting wand PIN with correct password clears it
-    deleted = client.request(
-        "DELETE",
-        "/api/users/me/wand-pin",
-        headers=headers,
-        json={"current_password": "alicepass1"},
-    )
-    assert deleted.status_code == 200
-    assert deleted.json()["configured"] is False
-
-
-def test_delete_own_account_cascades_sessions_and_wand_pin(api_client):
-    client, SessionMaker, _app = api_client
-    alice, headers = _register_and_login(client, "alice", "alicepass1", role="user")
-
-    assert (
-        client.put(
-            "/api/users/me/wand-pin",
-            headers=headers,
-            json={"current_password": "alicepass1", "gesture_sequence": [2, 3]},
-        ).status_code
-        == 200
-    )
 
     res = client.delete("/api/users/me", headers=headers)
     assert res.status_code == 200
     assert res.json()["deleted_user_id"] == alice["id"]
 
-    # Token revoked immediately and wand PIN cascaded
+    # Token revoked immediately
     assert client.get("/api/users/me", headers=headers).status_code == 401
-    with SessionMaker() as db:
-        assert db.get(UserLockPin, uuid.UUID(alice["id"])) is None
 
 
 def test_admin_can_list_all_users_without_passwords_and_regular_user_is_forbidden(api_client):
@@ -405,8 +284,8 @@ def test_changing_password_revokes_other_sessions_and_closes_their_websockets(ap
     token_b = login_b.json()["token_id"]
     headers_b = {"Authorization": f"Bearer {token_b}"}
 
-    # Session B holds both an events WebSocket and an active gesture capture
-    cap_b = client.post("/api/gesture-capture", headers=headers_b)
+    # Session B holds both an events WebSocket and the wand, through an enrolment
+    cap_b = client.post("/api/enrolment", headers=headers_b)
     assert cap_b.status_code == 201
 
     with client.websocket_connect(f"/ws/events?token={token_b}") as ws_b:
@@ -423,18 +302,8 @@ def test_changing_password_revokes_other_sessions_and_closes_their_websockets(ap
             ws_b.receive_json()
         assert exc_info.value.code == 1008
 
-    # Session A remains valid; Session B is revoked; Session B's capture was released
+    # Session A remains valid; Session B is revoked; Session B's hold on the wand was released
     assert client.get("/api/users/me", headers=headers_a).status_code == 200
     assert client.get("/api/users/me", headers=headers_b).status_code == 401
-    assert client.post("/api/gesture-capture", headers=headers_a).status_code == 201
+    assert client.post("/api/enrolment", headers=headers_a).status_code == 201
 
-
-def test_user_detail_requires_explicit_wand_pin_fields(api_client):
-    client, SessionMaker, _app = api_client
-    alice, _headers = _register_and_login(client, "alice", "alicepass1", role="user")
-
-    with SessionMaker() as db:
-        user_row = db.get(User, uuid.UUID(alice["id"]))
-        assert user_row is not None
-        with pytest.raises(ValidationError):
-            UserDetail.model_validate(user_row)

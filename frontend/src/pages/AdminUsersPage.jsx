@@ -62,7 +62,7 @@ export default function AdminUsersPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">User Management</h1>
           <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-            Admin view of registered accounts. Account passwords and wand gesture PINs are hashed and never visible.
+            Admin view of registered accounts. Account passwords are hashed and never visible.
           </p>
         </div>
 
@@ -101,7 +101,6 @@ export default function AdminUsersPage() {
               >
                 <th className="px-5 py-3 font-medium">Username</th>
                 <th className="px-5 py-3 font-medium">Role</th>
-                <th className="px-5 py-3 font-medium">Wand PIN</th>
                 <th className="px-5 py-3 font-medium">Created</th>
                 <th className="px-5 py-3 text-right font-medium">Actions</th>
               </tr>
@@ -109,13 +108,13 @@ export default function AdminUsersPage() {
             <tbody className="divide-y" style={{ borderColor: "var(--border)" }}>
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  <td colSpan={4} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                     Loading users...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  <td colSpan={4} className="px-5 py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                     No users found.
                   </td>
                 </tr>
@@ -154,17 +153,6 @@ export default function AdminUsersPage() {
                             <User className="h-3 w-3" />
                           )}
                           {item.role}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className="rounded-full px-2 py-0.5 text-xs font-medium"
-                          style={{
-                            backgroundColor: item.has_wand_pin ? "var(--success-soft)" : "var(--surface-2)",
-                            color: item.has_wand_pin ? "var(--success)" : "var(--text-subtle)",
-                          }}
-                        >
-                          {item.has_wand_pin ? "Saved (not synced)" : "Not saved"}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs" style={{ color: "var(--text-muted)" }}>

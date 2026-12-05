@@ -55,8 +55,10 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
 
 1. Open **Tools → Serial Monitor**, set baud rate to **`115200`** and line ending to **`Newline`**.
 2. Wait until you see `[MQTT] Connected!` — the React dashboard should immediately show **ESP32-S3 Bridge: Online**.
-3. Type any Interface 4 event line and press Enter:
-   - `MATCH 1`, `NO MATCH`, `UNSURE`, `UNLOCK OK`, `UNLOCK FAIL` → forwarded on `wand/events`.
+3. Type any protocol message and press Enter:
+   - `UNLOCK OK` / `UNLOCK FAIL` → logs a hardware unlock event to PostgreSQL and updates the live dashboard table.
+   - `MATCH 2` then `UNLOCK OK` → the same row, credited to whoever enrolled slot 2.
+   - `NO MATCH` → logs a failed attempt. `UNSURE` is forwarded but never logged.
 4. Click **Remote Unlock** on the React dashboard → Serial Monitor prints `[CMD -> STM32] OPEN` and ESP32 emits `OPEN\n` on `GPIO 17`.
 5. Delete an enrolled user in the dashboard → `wand/retired` publishes the retired slot list and ESP32 emits `FORGET <slot>\n` for each slot.
 

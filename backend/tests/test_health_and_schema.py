@@ -47,7 +47,8 @@ def test_health_endpoint_ok(db_session):
 def test_tables_exist(db_session):
     _session, test_engine = db_session
     tables = set(inspect(test_engine).get_table_names())
-    assert {"users", "sessions", "unlock_logs", "user_lock_pins"}.issubset(tables)
+    assert {"users", "sessions", "unlock_logs"}.issubset(tables)
+    assert "user_lock_pins" not in tables
 
 
 def test_unique_username_constraint(db_session):
