@@ -76,7 +76,7 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
 ### Rebuild Download (`REBUILD` → `GET /api/device/enrolment-recordings` → `REC ... END`)
 1. Type `REBUILD` in Serial Monitor (or send `REBUILD\n` from the STM32).
 2. The ESP32 streams `GET /api/device/enrolment-recordings` one take at a time into its single-take RAM buffer, strips the CSV header, computes CRC-32, and emits `REC <slot> <take> <rows>`, the data rows, and `END <crc32>`.
-3. While a take is crossing to the STM32, any `OPEN` or `FORGET <slot>` arriving over MQTT is held and sent immediately after `END <crc32>`.
+3. MQTT commands (`OPEN`, `FORGET <slot>`) are only processed between takes (never mid-take between `REC` and `END`).
 4. Type `REC OK <slot> <take>` within 10 s for each take (a timeout or `REC FAIL` retries up to twice). After the last take is acknowledged, ESP32 emits `REBUILD DONE` (or `REBUILD FAIL` on any TLS, auth, stream, or retry failure).
 
 ## 7. Check the Event Replay Queue & PC Unit Tests

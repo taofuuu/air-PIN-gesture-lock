@@ -70,18 +70,16 @@ static EventQueue eventQueue;
 static char takeBuf[BULK_TAKE_BUF_SIZE];
 static BulkReceiver bulkRx;
 
-/* Downward OPEN / FORGET lines held while a take is crossing ESP32 -> STM32 until END */
-static PendingDownwardCmds pendingDownwardCmds;
-static bool sendingDownwardTake = false;
-
 static unsigned long lastWifiRetryMs = 0;
 static unsigned long lastMqttRetryMs = 0;
 static bool wifiStarted = false;
 static bool wifiWasConnected = false;
 static const unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
 static const unsigned long RETRY_INTERVAL_MS = 3000;
-static const uint16_t MQTT_PACKET_BUFFER_SIZE = 512; /* ADR 0012: holds >120 retired slots */
-static const uint32_t HTTP_TIMEOUT_MS = 15000;
+static const uint16_t MQTT_PACKET_BUFFER_SIZE = 4096; /* ADR 0012: holds ~1000 retired slots */
+/* Connect + read stays under STM32's 10 s REC ack timeout so a slow backend never triggers a mid-PUT resend */
+static const int32_t HTTP_CONNECT_TIMEOUT_MS = 3000;
+static const uint32_t HTTP_TIMEOUT_MS = 6000;
 static const uint32_t HTTP_STREAM_STALL_MS = 15000;
 
 static bool isDigits(const char *p)
@@ -134,37 +132,11 @@ static void emitDownwardCmdNow(const char *cmd)
   Serial.printf("[CMD -> STM32] %s\n", cmd);
 }
 
-static void sendOrQueueDownwardCmd(const char *cmd)
-{
-  if (sendingDownwardTake)
-  {
-    if (!pending_cmds_push(&pendingDownwardCmds, cmd))
-    {
-      Serial.printf("[CMD] Pending queue full, dropped: %s\n", cmd);
-    }
-    else
-    {
-      Serial.printf("[CMD] Held until END: %s\n", cmd);
-    }
-    return;
-  }
-  emitDownwardCmdNow(cmd);
-}
-
-static void flushPendingDownwardCmds()
-{
-  while (pending_cmds_peek(&pendingDownwardCmds) != NULL)
-  {
-    emitDownwardCmdNow(pending_cmds_peek(&pendingDownwardCmds));
-    pending_cmds_pop(&pendingDownwardCmds);
-  }
-}
-
 static void onRetiredSlot(int32_t slot, void * /*ctx*/)
 {
   char cmd[24];
   snprintf(cmd, sizeof(cmd), "FORGET %ld", (long)slot);
-  sendOrQueueDownwardCmd(cmd);
+  emitDownwardCmdNow(cmd);
 }
 
 /* ---- Event replay queue (wand/events, ADR 0010) ---- */
@@ -262,6 +234,7 @@ static bool uploadTakeToBackend(int32_t slot, int take, const char *csvBuf, size
   String url = String(BACKEND_URL) + "/api/device/enrolment-recordings/" + String((long)slot) + "/" + String(take);
   HTTPClient http;
   http.useHTTP10(true); /* Prevent Transfer-Encoding: chunked so getStreamPtr() yields raw JSON bytes */
+  http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.setReuse(false);
 
@@ -435,13 +408,12 @@ static int sendOneRebuildTake(int32_t slot, int take, char *csvBuf, size_t csvLe
                     (long)slot, take, attempt, BULK_MAX_RETRIES);
     }
 
-    /* Hold any incoming OPEN / FORGET from MQTT until END is on the wire (STRUCTURE.md) */
-    sendingDownwardTake = true;
+    /* Single-threaded sketch: mqttClient.loop() only runs in loop() and waitForRecAck(), so
+       OPEN / FORGET cannot arrive mid-take between REC and END (STRUCTURE.md). */
     STM32Serial.print(headerLine);
     STM32Serial.write((const uint8_t *)csvBuf, txLen);
     STM32Serial.print(endLine);
     STM32Serial.flush();
-    sendingDownwardTake = false;
 
     if (ctx->allowUsbAck)
     {
@@ -453,9 +425,6 @@ static int sendOneRebuildTake(int32_t slot, int take, char *csvBuf, size_t csvLe
       Serial.printf("[REBUILD -> STM32] Sent slot %ld take %d (%d rows, crc=%08lx)\n",
                     (long)slot, take, rows, (unsigned long)crc32);
     }
-
-    /* Deliver any OPEN / FORGET that arrived while the take was crossing */
-    flushPendingDownwardCmds();
 
     if (waitForRecAck(slot, take, ctx->allowUsbAck))
     {
@@ -488,6 +457,7 @@ static void runRebuildDownload(const char *origin)
   String url = String(BACKEND_URL) + "/api/device/enrolment-recordings";
   HTTPClient http;
   http.useHTTP10(true); /* Prevent Transfer-Encoding: chunked so getStreamPtr() yields raw JSON bytes */
+  http.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.setReuse(false);
 
@@ -755,7 +725,7 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length)
 
   if (strcmp(topic, MQTT_TOPIC_CMD) == 0 && strcmp(msg, "OPEN") == 0)
   {
-    sendOrQueueDownwardCmd("OPEN");
+    emitDownwardCmdNow("OPEN");
   }
 }
 
@@ -852,7 +822,6 @@ void setup()
 {
   event_queue_init(&eventQueue);
   bulk_rx_init(&bulkRx, takeBuf, sizeof(takeBuf));
-  pending_cmds_init(&pendingDownwardCmds);
 
   Serial.begin(115200);
   delay(500);
@@ -883,7 +852,10 @@ void setup()
 void loop()
 {
   ensureWifiConnected();
-  ensureMqttConnected();
+  if (!bulk_rx_is_active(&bulkRx))
+  {
+    ensureMqttConnected();
+  }
 
   if (mqttClient.connected())
   {

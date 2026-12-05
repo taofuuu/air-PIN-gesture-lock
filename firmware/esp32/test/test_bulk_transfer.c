@@ -1,6 +1,6 @@
 /* bulk_transfer.h on a PC, verifying Interface 4 bulk framing, zlib CRC-32,
- * wand/retired direct payload parsing, downward command holding, and streaming
- * rebuild JSON decoding. From firmware/esp32:
+ * wand/retired direct payload parsing, and streaming rebuild JSON decoding.
+ * From firmware/esp32:
  *
  *   gcc -Wall -Wextra -Iesp32_bridge test/test_bulk_transfer.c -o test_bulk_transfer.exe
  *   ./test_bulk_transfer.exe
@@ -231,25 +231,6 @@ static void test_retired_slots_direct_payload_over_64_bytes(void)
   assert(out.slots[0] == 4 && out.slots[1] == 9 && out.slots[2] == 12);
 }
 
-static void test_pending_downward_cmds_fifo(void)
-{
-  PendingDownwardCmds q;
-  pending_cmds_init(&q);
-  assert(pending_cmds_peek(&q) == NULL);
-
-  assert(pending_cmds_push(&q, "OPEN") == 1);
-  assert(pending_cmds_push(&q, "FORGET 4") == 1);
-  assert(pending_cmds_push(&q, "FORGET 9") == 1);
-
-  assert(strcmp(pending_cmds_peek(&q), "OPEN") == 0);
-  pending_cmds_pop(&q);
-  assert(strcmp(pending_cmds_peek(&q), "FORGET 4") == 0);
-  pending_cmds_pop(&q);
-  assert(strcmp(pending_cmds_peek(&q), "FORGET 9") == 0);
-  pending_cmds_pop(&q);
-  assert(pending_cmds_peek(&q) == NULL);
-}
-
 typedef struct
 {
   int32_t slots[16];
@@ -356,7 +337,6 @@ int main(void)
   test_bulk_receiver_rejects_errors_and_timeouts();
   test_prepare_tx_take_inplace_and_roundtrip();
   test_retired_slots_direct_payload_over_64_bytes();
-  test_pending_downward_cmds_fifo();
   test_enrolment_json_stream_parses_multiple_slots_and_detects_truncation();
   printf("test_bulk_transfer: all assertions passed\n");
   return 0;

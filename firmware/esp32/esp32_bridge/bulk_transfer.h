@@ -631,56 +631,6 @@ static inline int bulk_parse_retired_slots(
   return emitted;
 }
 
-/* ---- Pending downward commands (held while a take is crossing ESP32 -> STM32) ---- */
-
-#define BULK_PENDING_CMD_CAP 32
-
-typedef struct
-{
-  char lines[BULK_PENDING_CMD_CAP][24];
-  size_t head;
-  size_t count;
-} PendingDownwardCmds;
-
-static inline void pending_cmds_init(PendingDownwardCmds *q)
-{
-  q->head = 0;
-  q->count = 0;
-}
-
-static inline int pending_cmds_push(PendingDownwardCmds *q, const char *line)
-{
-  if (line == NULL || q->count >= BULK_PENDING_CMD_CAP)
-  {
-    return 0;
-  }
-  size_t idx = (q->head + q->count) % BULK_PENDING_CMD_CAP;
-  size_t len = strlen(line);
-  if (len >= sizeof(q->lines[idx]))
-  {
-    len = sizeof(q->lines[idx]) - 1U;
-  }
-  memcpy(q->lines[idx], line, len);
-  q->lines[idx][len] = '\0';
-  q->count++;
-  return 1;
-}
-
-static inline const char *pending_cmds_peek(const PendingDownwardCmds *q)
-{
-  return q->count == 0 ? NULL : q->lines[q->head];
-}
-
-static inline void pending_cmds_pop(PendingDownwardCmds *q)
-{
-  if (q->count == 0)
-  {
-    return;
-  }
-  q->head = (q->head + 1U) % BULK_PENDING_CMD_CAP;
-  q->count--;
-}
-
 /* ---- Streaming JSON parser for GET /api/device/enrolment-recordings ----
  *
  * Parses:  [{"slot": <int>, "recordings": ["<csv>", ...]}, ...]
