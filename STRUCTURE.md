@@ -29,7 +29,7 @@ air-PIN-gesture-lock/
 ├── firmware/
 │   ├── stm32/                STM32CubeIDE project, NUCLEO-F411RE          shared
 │   │   ├── *.ioc             CubeMX pins and peripherals                 shared
-│   │   ├── test/             PC unit tests (secret, store, button, relay, link, take, rebuild)
+│   │   ├── test/             PC unit tests (secret, store, button, relay, link, take, rebuild, enrol)
 │   │   └── Core/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
@@ -41,6 +41,7 @@ air-PIN-gesture-lock/
 │   │           ├── secret.c  ml/lock.py's enrol and read, with the network ML
 │   │           ├── store.c   secret gestures in flash, one per slot      ML
 │   │           ├── rebuild.c secret gestures again from the database's takes  STM32
+│   │           ├── enrol.c   a new user's five tries, then their takes   STM32
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
 │   │           ├── take.c    one enrolment take's framing, both ways     STM32
 │   │           └── tool_*.c  bench firmware, one per build configuration (tool.h)
@@ -137,6 +138,8 @@ ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
                  FORGET <slot>   (that slot's user was deleted)
                  REBUILD DONE    (every take was sent and answered REC OK)
                  REBUILD FAIL    (the download or a take failed: nothing more is coming)
+                 ENROL <slot>    (record a new secret gesture for that slot and send its five takes)
+                 ENROL STOP      (the dashboard cancelled the enrolment)
 Either way:      REC <slot> <take> <rows> ... END <crc32>    REC OK / REC FAIL   (one enrolment take)
 ```
 
@@ -203,8 +206,9 @@ receiver:  REC OK <slot> <take>    or    REC FAIL <slot> <take>
   `OPEN` or `FORGET` during a rebuild ever waits, for one take, under 2 s. No `MATCH` or `UNLOCK` is
   produced during a transfer: the wand is reserved while someone enrols, and the lock opens for nobody
   while it rebuilds ([ADR 0005](docs/adr/0005-enrolment-recordings-in-the-hosted-database.md)).
-- **Buffers.** The STM32 keeps a take's gesture rows in the buffer a hold is recorded into, about
-  7 KB for a six-second take, and checks the lead-in rows without keeping them. The ESP32 holds one whole take, never a user's five, between the wire and HTTPS,
+- **Buffers.** Receiving, the STM32 keeps a take's gesture rows in the buffer a hold is recorded into,
+  about 7 KB for a six-second take, and checks the lead-in rows without keeping them. Enrolling, it
+  keeps all five tries whole, about 37 KB, until they agree and are sent. The ESP32 holds one whole take, never a user's five, between the wire and HTTPS,
   so a slow request never stalls the wire mid-take.
 
 **Rebuild** ([ADR 0005](docs/adr/0005-enrolment-recordings-in-the-hosted-database.md)). When the
@@ -217,9 +221,21 @@ takes missing) is skipped and the rest are stored: they must enrol again. After 
 the sector and opens again. After `REBUILD FAIL`, a flash failure, or 30 s with no take after `REBUILD`
 (the ESP32 may have been off), it erases and asks again, after 60 s for a failure.
 
-The line that tells the STM32 an enrolment has started, and for which slot, belongs to #62 and #63 and
-is not defined yet. The STM32's sending side of a take is written and tested (`take.h`) but not wired
-into the lock until it is.
+**Enrolment** ([ADR 0009](docs/adr/0009-enrolment-recordings-travel-as-the-collect-csv.md)). When
+the dashboard opens an enrolment, the backend publishes `ENROL <slot>` on `wand/cmd` and the ESP32
+passes it on; if the publish fails, the enrolment is refused and the wand released. The STM32 then
+takes each hold as one try, the way the GestureTest bench enrols: a junk try, or one outside
+`ml/collect.py`'s 0.3-6 s, is done again, a try unlike the others is done again, and a gesture too
+close to a common shape starts over, all told only on the debug serial. Each try keeps up to five
+lead-in rows from just before its press, as `ml/collect.py` does. Only once the five agree does it
+send them, as takes 1-5 under that slot, so the database only ever holds takes the lock enrolled
+from; it stores the gesture once the fifth is answered `REC OK`. When the dashboard releases an
+enrolment, the backend publishes `ENROL STOP`, which ends recording; takes already crossing go on,
+and the backend refuses them. The STM32 also gives up recording 240 s after `ENROL`, a minute inside
+the backend's 300 s reservation so the takes can cross before it lapses, since a reservation that runs
+out sends nothing. An `ENROL` is ignored while the lock is rebuilding or already holds
+`STORE_MAX_SLOTS` gestures, because a user's old slot is retired as soon as the fifth take is stored;
+the same `ENROL` delivered twice changes nothing.
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.
@@ -229,7 +245,7 @@ ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX
 | Topic | Direction | Payload |
 |-------|-----------|---------|
 | `wand/events` | ESP32 → backend | The same STM32 → ESP32 text lines interface 4 defines |
-| `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard) |
+| `wand/cmd` | backend → ESP32 | `OPEN` (remote unlock from the dashboard), `ENROL <slot>`, `ENROL STOP` (interface 4) |
 | `wand/status` | ESP32 → backend | `online` or `offline` (retained; `offline` is the broker Last Will and Testament) |
 | `wand/retired` | backend → ESP32 | Every retired slot, separated by spaces, such as `4 9 12` (retained); the ESP32 sends `FORGET <slot>` for each |
 

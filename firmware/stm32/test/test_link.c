@@ -100,6 +100,19 @@ static void test_incoming_forget_and_rebuild_lines(void)
   assert(ev.cmd == LINK_CMD_TAKE_ANSWER && ev.slot == 7 && ev.take == 4 && !ev.ok);
 }
 
+static void test_incoming_enrol_lines(void)
+{
+  link_init(fake_tx);
+
+  link_event_t ev = feed("ENROL 12\n");
+  assert(ev.cmd == LINK_CMD_ENROL && ev.slot == 12);
+  ev = feed("ENROL 2147483647\r\n");
+  assert(ev.cmd == LINK_CMD_ENROL && ev.slot == 2147483647);
+  assert(feed("ENROL STOP\n").cmd == LINK_CMD_ENROL_STOP);
+  assert(feed("ENROL\nENROL -1\nENROL 2147483648\nENROL 012\nENROL 1 2\nENROL STOPPED\nenrol 3\n").cmd ==
+         LINK_CMD_NONE);
+}
+
 static void test_overflow_recovery(void)
 {
   link_init(fake_tx);
@@ -199,6 +212,7 @@ int main(void)
   test_outgoing_messages();
   test_incoming_open_command();
   test_incoming_forget_and_rebuild_lines();
+  test_incoming_enrol_lines();
   test_overflow_recovery();
   test_a_line_that_lost_a_byte_is_junk();
   test_a_sent_take_is_received_intact();

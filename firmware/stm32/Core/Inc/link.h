@@ -11,6 +11,8 @@
  *                    FORGET <slot>   (that slot's user was deleted, ADR 0012)
  *                    REBUILD DONE    (every take has been sent and answered REC OK)
  *                    REBUILD FAIL    (the download or a take failed; nothing more is coming)
+ *                    ENROL <slot>    (record a new secret gesture for that slot and send its five takes)
+ *                    ENROL STOP      (the dashboard cancelled the enrolment)
  *   Either way:      REC <slot> <take> <rows>, the rows, END <crc32>, answered REC OK / REC FAIL
  *                    <slot> <take> (one enrolment take, take.h)
  *
@@ -35,11 +37,13 @@ typedef enum {
   LINK_CMD_TAKE_ANSWER,    // the ESP32's answer to a take this board sent: .ok
   LINK_CMD_REBUILD_DONE,
   LINK_CMD_REBUILD_FAIL,
+  LINK_CMD_ENROL,          // record a new secret gesture for .slot and send its takes
+  LINK_CMD_ENROL_STOP,     // the dashboard cancelled the enrolment
 } link_cmd_t;
 
 typedef struct {
   link_cmd_t cmd;
-  int32_t slot;    // FORGET, TAKE_*
+  int32_t slot;    // FORGET, ENROL, TAKE_*
   int take;        // TAKE_*
   int ok;          // TAKE_ANSWER
   size_t samples;  // TAKE_RECEIVED

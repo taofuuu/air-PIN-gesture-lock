@@ -9,7 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
-from tests.helpers import force_role
+from tests.helpers import FakeMqttClient, force_role
 
 
 @pytest.fixture()
@@ -28,6 +28,7 @@ def api_client():
         door_unlock_duration_seconds=0,
     )
     app = create_app(settings_override=settings, session_factory=TestingSessionLocal)
+    app.state.mqtt_bridge._client = FakeMqttClient()  # enrolling tells the lock, so it needs a broker
 
     def _override_get_db():
         db = TestingSessionLocal()
