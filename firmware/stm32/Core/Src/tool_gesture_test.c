@@ -5,6 +5,7 @@
  *   e        enrol a new slot from the next five holds
  *   f <n>    forget slot n
  *   x        forget every slot
+ * Enrolling stamps the store with the model (store.h), so the lock build keeps what was enrolled here.
  *   l        list the slots held
  *   p        also print each hold's samples and description, to check the board against the PC: save
  *            the samples as a .csv in a folder of its own and run, from the repo root,
@@ -84,7 +85,12 @@ static void enrol_try(size_t n)
   {
   case SECRET_ENROLLED:
     if (store_add(&gesture) == 0)
+    {
       printf("enrolled slot %ld\r\n", (long)gesture.slot);
+      // Described by this model, so the lock build keeps it rather than rebuilding (ADR 0005)
+      if (store_stamp(secret_model()) != 0)
+        printf("not stamped, so the lock will rebuild over it: x, then enrol again, to keep it\r\n");
+    }
     else
       printf("not stored: %d slots already held, or flash failed\r\n", STORE_MAX_SLOTS);
     break;

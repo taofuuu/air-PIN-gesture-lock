@@ -2,7 +2,7 @@
  * network is faked: it checks it was handed lock.py's tip path and answers with the real network's
  * output for that recording. From firmware/stm32:
  *
- *   gcc -Wall -Itest/stub -ICore/Inc -ICore/AI Core/Src/secret.c test/test_secret.c -lm -o test_secret.exe
+ *   gcc -Wall -Itest/stub -ICore/Inc -ICore/AI Core/Src/secret.c Core/Src/take.c test/test_secret.c -lm -o test_secret.exe
  *   ./test_secret.exe
  */
 #include <assert.h>
@@ -13,11 +13,14 @@
 #include "network.h"
 #include "secret.h"
 #include "secret_fixture.h"
+#include "take.h"
 
 #define POINTS SECRET_GESTURE_MODEL_POINTS
 #define LENGTH SECRET_GESTURE_MODEL_DESCRIPTION_LENGTH
 #define PATH_TOLERANCE 1e-4f  // float on the board against double in lock.py, on a path of size 1
 #define RECORDINGS (sizeof fixture_recordings / sizeof fixture_recordings[0])
+
+ai_u64 s_network_weights_array_u64[4] = {1, 2, 3, 4};
 
 static float input[2][POINTS];
 static float output[LENGTH];
@@ -155,6 +158,16 @@ static void test_nothing_recorded_is_unsure(void)
   assert(secret_describe(NULL, 0, description) == SECRET_UNSURE);
 }
 
+static void test_the_model_is_its_weights(void)
+{
+  uint32_t model = secret_model();
+  assert(model == take_crc32(0, s_network_weights_array_u64, sizeof s_network_weights_array_u64));
+  assert(secret_model() == model);
+  s_network_weights_array_u64[3] ^= 1u << 20;  // retrained: any weight changes
+  assert(secret_model() != model);
+  s_network_weights_array_u64[3] ^= 1u << 20;
+}
+
 int main(void)
 {
   test_the_network_gets_lock_pys_tip_path_and_junk_never_reaches_it();
@@ -163,6 +176,7 @@ int main(void)
   test_read_answers_as_lock_py_does();
   test_nothing_stored_opens_for_nobody();
   test_nothing_recorded_is_unsure();
+  test_the_model_is_its_weights();
   puts("ok");
   return 0;
 }
