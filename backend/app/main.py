@@ -29,7 +29,7 @@ def create_app(
     settings = settings_override or get_settings()
     db_session_factory = session_factory or SessionLocal
     ws_hub = WebSocketHub()
-    capture_manager = GestureCaptureManager(ttl_seconds=settings.gesture_capture_ttl_seconds)
+    capture_manager = GestureCaptureManager()
     lock_state = LockStateTracker(unlock_duration_seconds=settings.door_unlock_duration_seconds)
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
 

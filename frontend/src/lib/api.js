@@ -87,7 +87,6 @@ export const api = {
   logout: () => apiRequest("/api/auth/logout", { method: "POST", auth: true }),
   getSession: () => apiRequest("/api/auth/session", { auth: true }),
 
-  startGestureCapture: () => apiRequest("/api/gesture-capture", { method: "POST", auth: true }),
   stopGestureCapture: (captureToken) =>
     apiRequest(`/api/gesture-capture/${encodeURIComponent(captureToken)}`, {
       method: "DELETE",

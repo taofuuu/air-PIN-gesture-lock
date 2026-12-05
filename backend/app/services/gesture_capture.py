@@ -28,8 +28,7 @@ class GestureCaptureManager:
     timer is needed to clear it.
     """
 
-    def __init__(self, ttl_seconds: float = 60.0) -> None:
-        self._ttl_seconds = ttl_seconds
+    def __init__(self) -> None:
         self._active: ActiveCapture | None = None
         self._lock = asyncio.Lock()
 
@@ -41,26 +40,25 @@ class GestureCaptureManager:
         *,
         owner_token_id: uuid.UUID,
         owner_user_id: uuid.UUID,
-        ttl_seconds: float | None = None,
+        ttl_seconds: float,
     ) -> dict[str, Any]:
-        ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         async with self._lock:
             if not self._is_expired(self._active):
                 raise WandBusyError("wand busy")
 
             token = secrets.token_urlsafe(24)
-            expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl)
+            expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)
             self._active = ActiveCapture(
                 token=token,
                 owner_token_id=owner_token_id,
                 owner_user_id=owner_user_id,
-                expires_monotonic=time.monotonic() + ttl,
+                expires_monotonic=time.monotonic() + ttl_seconds,
                 expires_at=expires_at,
             )
 
         return {
             "capture_token": token,
-            "expires_in_seconds": ttl,
+            "expires_in_seconds": ttl_seconds,
             "expires_at": expires_at,
         }
 

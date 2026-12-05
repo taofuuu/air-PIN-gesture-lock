@@ -284,8 +284,8 @@ def test_changing_password_revokes_other_sessions_and_closes_their_websockets(ap
     token_b = login_b.json()["token_id"]
     headers_b = {"Authorization": f"Bearer {token_b}"}
 
-    # Session B holds both an events WebSocket and an active gesture capture
-    cap_b = client.post("/api/gesture-capture", headers=headers_b)
+    # Session B holds both an events WebSocket and the wand, through an enrolment
+    cap_b = client.post("/api/enrolment", headers=headers_b)
     assert cap_b.status_code == 201
 
     with client.websocket_connect(f"/ws/events?token={token_b}") as ws_b:
@@ -302,8 +302,8 @@ def test_changing_password_revokes_other_sessions_and_closes_their_websockets(ap
             ws_b.receive_json()
         assert exc_info.value.code == 1008
 
-    # Session A remains valid; Session B is revoked; Session B's capture was released
+    # Session A remains valid; Session B is revoked; Session B's hold on the wand was released
     assert client.get("/api/users/me", headers=headers_a).status_code == 200
     assert client.get("/api/users/me", headers=headers_b).status_code == 401
-    assert client.post("/api/gesture-capture", headers=headers_a).status_code == 201
+    assert client.post("/api/enrolment", headers=headers_a).status_code == 201
 

@@ -197,22 +197,21 @@ def test_a_take_sent_again_replaces_the_earlier_copy():
         assert download == [{"slot": slot, "recordings": [_recording(1), _recording(2), _recording(99), _recording(4), _recording(5)]}]
 
 
-def test_enrolment_reserves_the_wand_like_gesture_capture():
+def test_enrolment_reserves_the_wand():
     with _Harness() as client:
         alice = _sign_in(client, "alice")
         bob = _sign_in(client, "bob")
         start = client.post("/api/enrolment", headers=alice).json()
-        assert start["expires_in_seconds"] == Settings().enrolment_ttl_seconds  # longer than a capture's
+        assert start["expires_in_seconds"] == Settings().enrolment_ttl_seconds
 
         assert client.post("/api/enrolment", headers=bob).json() == {"detail": "wand busy"}
-        assert client.post("/api/gesture-capture", headers=bob).status_code == 409
         assert client.get("/api/enrolment", headers=bob).json() == {"enrolling": False, "recordings_stored": 0, "enrolled": False}
 
         client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
-        capture = client.post("/api/gesture-capture", headers=bob).json()
+        bob_start = client.post("/api/enrolment", headers=bob).json()
         assert client.post("/api/enrolment", headers=alice).status_code == 409
-        assert _upload(client, start["slot"], 1, _recording(1)).status_code == 409  # a plain capture takes no uploads
-        client.delete(f"/api/gesture-capture/{capture['capture_token']}", headers=bob)
+        assert _upload(client, start["slot"], 1, _recording(1)).status_code == 409  # only the slot holding the wand takes uploads
+        client.delete(f"/api/gesture-capture/{bob_start['capture_token']}", headers=bob)
 
 
 class _FakeMqttClient:
