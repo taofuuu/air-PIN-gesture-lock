@@ -37,7 +37,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Sign in to AirPIN"
-      subtitle="Sign in with your account credentials to manage your wand gesture PIN and control the lock."
+      subtitle="Sign in with your account credentials to manage your account and control the lock."
       footer={
         <>
           Don&apos;t have an account?{" "}

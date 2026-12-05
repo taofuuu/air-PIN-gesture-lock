@@ -1,7 +1,6 @@
 # Air PIN Gesture Lock
 
-A door lock that opens when someone performs the right sequence of gestures in the air with a
-handheld wand.
+A door lock that opens when someone performs their secret gesture in the air with a handheld wand.
 
 ## Language
 
@@ -65,23 +64,14 @@ Bringing the tip back to the starting pose after a stroke. It is never part of a
 happens after the button is released.
 
 **Unsure**:
-The outcome when the lock can't read a recording as a gesture, such as an accidental press, or
-can't tell which stroke it was. The person is asked again, and it is never a failed attempt.
+The outcome when the lock can't read a recording as a gesture at all, such as an accidental press or
+a wiggle. The person is asked again, and it is never a failed attempt.
 _Avoid_: unknown, other, none
 
 **No match**:
 The outcome when a gesture is readable but not close enough to any secret gesture. It is a failed
 attempt.
 _Avoid_: wrong gesture, rejected
-
-**PIN**:
-The secret, ordered sequence of strokes that opens the four-stroke lock. It is the baseline until
-secret gestures replace it.
-_Avoid_: code, password, combination
-
-**PIN setup**:
-Choosing the PIN.
-_Avoid_: PIN enrolment, recording a PIN
 
 ### Motion data
 

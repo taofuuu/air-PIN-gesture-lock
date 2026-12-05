@@ -3,8 +3,8 @@
 Each gesture folder (up/, circle_cw/, ...) is a class. A long gesture's folder is named after its
 inventor, who alone records it (toa_circle_zigzag/). Folders starting with "_" (_junk/,
 _twisted/<gesture>/, _copies/<long gesture>/) hold recordings for evaluation only and never become classes.
-Scaling, padding and gravity correction are left to train.py, because gesture.c has to repeat
-them exactly.
+Turning a recording into the network's input is left to lock.py's tip_path(), because secret.c has
+to repeat it exactly.
 
     python ml/dataset.py      checks every file and counts recordings per gesture and person
 """

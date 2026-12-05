@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
@@ -58,9 +58,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> UserPub
 @router.post("/login", response_model=LoginResponse)
 def login(request: Request, payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
     user = db.scalar(
-        select(User)
-        .options(joinedload(User.lock_pin))
-        .where(User.username == payload.username)
+        select(User).where(User.username == payload.username)
     )
     password_hash = user.password_hash if user is not None else None
     if not request.app.state.login_guard.verify(payload.username, payload.password, password_hash):

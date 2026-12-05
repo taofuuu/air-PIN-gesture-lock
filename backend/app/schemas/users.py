@@ -4,11 +4,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.services.security import (
-    MIN_ACCOUNT_PASSWORD_LENGTH,
-    validate_account_password,
-    validate_gesture_sequence,
-)
+from app.services.security import MIN_ACCOUNT_PASSWORD_LENGTH, validate_account_password
 
 
 class UserDetail(BaseModel):
@@ -19,8 +15,6 @@ class UserDetail(BaseModel):
     role: Literal["user", "admin"]
     created_at: datetime
     updated_at: datetime
-    has_wand_pin: bool
-    wand_pin_length: int | None
 
 
 class UpdateProfileRequest(BaseModel):
@@ -56,26 +50,6 @@ class UpdateProfileRequest(BaseModel):
 
 class UpdateUserRoleRequest(BaseModel):
     role: Literal["user", "admin"]
-
-
-class WandPinStatusResponse(BaseModel):
-    configured: bool
-    gesture_count: int | None = None
-    updated_at: datetime | None = None
-
-
-class SetWandPinRequest(BaseModel):
-    current_password: str = Field(..., min_length=1, max_length=256)
-    gesture_sequence: list[int]
-
-    @field_validator("gesture_sequence")
-    @classmethod
-    def _validate_gestures(cls, value: list[int]) -> list[int]:
-        return validate_gesture_sequence(value)
-
-
-class DeleteWandPinRequest(BaseModel):
-    current_password: str = Field(..., min_length=1, max_length=256)
 
 
 class DeleteAccountResponse(BaseModel):

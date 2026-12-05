@@ -197,22 +197,21 @@ def test_a_take_sent_again_replaces_the_earlier_copy():
         assert download == [{"slot": slot, "recordings": [_recording(1), _recording(2), _recording(99), _recording(4), _recording(5)]}]
 
 
-def test_enrolment_reserves_the_wand_like_gesture_capture():
+def test_enrolment_reserves_the_wand():
     with _Harness() as client:
         alice = _sign_in(client, "alice")
         bob = _sign_in(client, "bob")
         start = client.post("/api/enrolment", headers=alice).json()
-        assert start["expires_in_seconds"] == Settings().enrolment_ttl_seconds  # longer than a capture's
+        assert start["expires_in_seconds"] == Settings().enrolment_ttl_seconds
 
         assert client.post("/api/enrolment", headers=bob).json() == {"detail": "wand busy"}
-        assert client.post("/api/gesture-capture", headers=bob).status_code == 409
         assert client.get("/api/enrolment", headers=bob).json() == {"enrolling": False, "recordings_stored": 0, "enrolled": False}
 
         client.delete(f"/api/gesture-capture/{start['capture_token']}", headers=alice)
-        capture = client.post("/api/gesture-capture", headers=bob).json()
+        bob_start = client.post("/api/enrolment", headers=bob).json()
         assert client.post("/api/enrolment", headers=alice).status_code == 409
-        assert _upload(client, start["slot"], 1, _recording(1)).status_code == 409  # a plain capture takes no uploads
-        client.delete(f"/api/gesture-capture/{capture['capture_token']}", headers=bob)
+        assert _upload(client, start["slot"], 1, _recording(1)).status_code == 409  # only the slot holding the wand takes uploads
+        client.delete(f"/api/gesture-capture/{bob_start['capture_token']}", headers=bob)
 
 
 class _FakeMqttClient:
@@ -337,7 +336,7 @@ def test_no_user_or_admin_response_contains_a_recordings_samples():
             assert sample in _recording(12345) and upload.status_code == 200
             responses.append(upload)
         for headers in (admin, alice):
-            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session", "/api/users/me/wand-pin",
+            for path in ("/api/users/me", "/api/enrolment", "/api/auth/session",
                          "/api/lock/status", "/api/lock/logs", "/api/admin/users"):
                 responses.append(client.get(path, headers=headers))
         assert all(sample not in r.text for r in responses)
@@ -380,10 +379,10 @@ def test_a_match_pairs_only_with_the_unlock_line_right_after_it(monkeypatch):
         slot = _enrol(client, alice, 10)
 
         _wand(client, f"MATCH {slot}", "UNLOCK FAIL")  # a refused relay still names who tried
-        _wand(client, "UNLOCK OK")  # no MATCH before it: a four-stroke unlock or a lost MATCH line
+        _wand(client, "UNLOCK OK")  # no MATCH before it: a remote OPEN or a lost MATCH line
         _wand(client, f"MATCH {slot}")  # no unlock after it: nothing to log
         _wand(client, f"MATCH {slot}", "UNSURE", "UNLOCK OK")  # another line in between ends the match
-        _wand(client, f"MATCH {slot}", "GESTURE 2", "UNLOCK OK")
+        _wand(client, f"MATCH {slot}", "GESTURE 2", "UNLOCK OK")  # so does a line nobody parses any more
         _wand(client, f"MATCH {slot}", "NO MATCH")  # a no match is never credited to anyone
         _wand(client, "MATCH \u00b2", "MATCH x", "UNLOCK OK")  # a malformed MATCH is ignored, not a crash
         assert _hardware_log(client, admin) == [

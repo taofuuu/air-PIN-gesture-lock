@@ -18,14 +18,14 @@ static void test_replays_in_the_order_the_wand_produced(void)
   assert(event_queue_count(&q) == 0);
   assert(event_queue_peek(&q) == NULL);
 
-  event_queue_push(&q, "GESTURE 2", 1000);
-  event_queue_push(&q, "GESTURE 0", 1100);
+  event_queue_push(&q, "MATCH 2", 1000);
+  event_queue_push(&q, "MATCH 0", 1100);
   event_queue_push(&q, "UNLOCK OK", 1200);
   assert(event_queue_count(&q) == 3);
 
-  assert(strcmp(event_queue_peek(&q), "GESTURE 2") == 0);
+  assert(strcmp(event_queue_peek(&q), "MATCH 2") == 0);
   event_queue_pop(&q);
-  assert(strcmp(event_queue_peek(&q), "GESTURE 0") == 0);
+  assert(strcmp(event_queue_peek(&q), "MATCH 0") == 0);
   event_queue_pop(&q);
   assert(strcmp(event_queue_peek(&q), "UNLOCK OK") == 0);
   event_queue_pop(&q);
@@ -42,16 +42,16 @@ static void test_drops_the_oldest_when_the_buffer_is_full(void)
   char line[32];
   for (int i = 0; i < EVENT_QUEUE_CAPACITY; i++)
   {
-    snprintf(line, sizeof(line), "GESTURE %d", i);
+    snprintf(line, sizeof(line), "MATCH %d", i);
     assert(event_queue_push(&q, line, 1000) == 0);
   }
   assert(event_queue_count(&q) == EVENT_QUEUE_CAPACITY);
-  assert(strcmp(event_queue_peek(&q), "GESTURE 0") == 0);
+  assert(strcmp(event_queue_peek(&q), "MATCH 0") == 0);
 
   /* One too many: the buffer stays bounded and reports that it lost the oldest event */
   assert(event_queue_push(&q, "UNLOCK OK", 1000) == 1);
   assert(event_queue_count(&q) == EVENT_QUEUE_CAPACITY);
-  assert(strcmp(event_queue_peek(&q), "GESTURE 1") == 0);
+  assert(strcmp(event_queue_peek(&q), "MATCH 1") == 0);
 }
 
 static void test_only_replays_an_event_that_is_still_fresh(void)
@@ -80,7 +80,7 @@ static void test_a_millis_rollover_still_measures_real_elapsed_time(void)
 
   /* millis() wraps after about 49 days: queue just before the wrap, ask just after it */
   uint32_t before_wrap = 0xFFFFFFFFU - 1000U;
-  event_queue_push(&q, "GESTURE 3", before_wrap);
+  event_queue_push(&q, "MATCH 3", before_wrap);
 
   assert(event_queue_front_expired(&q, before_wrap + 1000U) == 0);
   assert(event_queue_front_expired(&q, before_wrap + EVENT_QUEUE_MAX_AGE_MS + 1U) == 1);

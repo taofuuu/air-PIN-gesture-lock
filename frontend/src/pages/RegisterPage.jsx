@@ -39,7 +39,7 @@ export default function RegisterPage() {
         state: {
           username: username.trim(),
           registeredMessage:
-            "Account created. Sign in and record your wand gesture PIN under Profile.",
+            "Account created. Sign in to continue.",
         },
       });
     } catch (err) {
@@ -52,7 +52,7 @@ export default function RegisterPage() {
   return (
     <AuthShell
       title="Create an account"
-      subtitle="Register with a unique username and account password (min. 8 characters). You can record your wand gesture PIN after signing in."
+      subtitle="Register with a unique username and account password (min. 8 characters)."
       footer={
         <>
           Already registered?{" "}

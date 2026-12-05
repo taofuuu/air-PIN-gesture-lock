@@ -221,52 +221,11 @@ def test_expired_token_returns_401(api_client):
     assert res.status_code == 401
 
 
-def test_mqtt_gesture_events_stream_to_capture_socket_only(api_client):
-    client, _SessionMaker, app = api_client
-
-    client.post(
-        "/api/auth/register",
-        json={"username": "stream_user", "password": "password123"},
-    )
-    token_id = client.post(
-        "/api/auth/login",
-        json={"username": "stream_user", "password": "password123"},
-    ).json()["token_id"]
-    headers = {"Authorization": f"Bearer {token_id}"}
-
-    cap = client.post("/api/gesture-capture", headers=headers)
-    assert cap.status_code == 201
-    capture_token = cap.json()["capture_token"]
-
-    with (
-        client.websocket_connect(f"/ws/events?token={token_id}") as ws_events,
-        client.websocket_connect(f"/ws/gestures?capture={capture_token}") as ws_gestures,
-    ):
-        app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE 7")
-        msg_valid = ws_gestures.receive_json()
-        assert msg_valid["type"] == "gesture"
-        assert msg_valid["gesture_id"] == 7
-        assert msg_valid["unsure"] is False
-
-        app.state.mqtt_bridge.handle_incoming_message("wand/events", "GESTURE -1")
-        msg_unsure = ws_gestures.receive_json()
-        assert msg_unsure["type"] == "gesture"
-        assert msg_unsure["gesture_id"] == -1
-        assert msg_unsure["unsure"] is True
-
-        app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
-        msg_status = ws_events.receive_json()
-        assert msg_status["type"] == "device_status"
-        assert msg_status["device_online"] is True
-
-
 def test_wand_event_parsers_handle_all_protocol_messages():
-    assert parse_wand_event("GESTURE 0")["gesture_id"] == 0
-    assert parse_wand_event("GESTURE -1")["unsure"] is True
     assert parse_wand_event("UNLOCK OK")["event_type"] == "UNLOCK_OK"
     assert parse_wand_event("UNLOCK FAIL")["event_type"] == "UNLOCK_FAIL"
     assert parse_wand_event("GARBAGE") is None
-    assert parse_wand_event("GESTURE abc") is None
+    assert parse_wand_event("GESTURE 0") is None  # the four-stroke lock's line is gone (#69)
     assert parse_device_status("online")["device_online"] is True
     assert parse_device_status("offline")["device_online"] is False
     assert parse_device_status("unknown") is None

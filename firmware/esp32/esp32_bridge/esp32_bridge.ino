@@ -3,7 +3,9 @@
  *
  * Protocol (STRUCTURE.md interface 4, 115200 8N1, one line per message):
  *   STM32 -> ESP32 -> MQTT (wand/events):
- *     GESTURE <id>     (plain int; -1 means unsure, per ADR 0001)
+ *     MATCH <slot>     (secret gesture recognised, ADR 0008)
+ *     NO MATCH
+ *     UNSURE
  *     UNLOCK OK
  *     UNLOCK FAIL
  *
@@ -15,8 +17,7 @@
  *
  * Standalone testing without STM32:
  *   Open Arduino IDE Serial Monitor at 115200 baud (Newline) and type:
- *     GESTURE 2
- *     GESTURE -1
+ *     MATCH 2
  *     UNLOCK OK
  *     UNLOCK FAIL
  *   Lines typed into USB Serial are treated identically to STM32 UART lines.
@@ -79,13 +80,6 @@ static bool isValidProtocolLine(const char *line)
       strcmp(line, "NO MATCH") == 0 || strcmp(line, "UNSURE") == 0)
   {
     return true;
-  }
-
-  /* Match "GESTURE <signed integer>" (including -1 for unsure, ADR 0001) */
-  if (strncmp(line, "GESTURE ", 8) == 0)
-  {
-    const char *p = line + 8;
-    return isDigits(*p == '-' ? p + 1 : p);
   }
 
   /* Match "MATCH <slot>", a plain non-negative int (ADR 0008) */

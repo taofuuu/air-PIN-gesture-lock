@@ -1,8 +1,9 @@
 # Air PIN Gesture Lock
 
-Embedded systems lab project: a door lock you open by "drawing" a PIN in the air.
-Press the button, move the MPU-6050 through a sequence of gestures, and if the
-sequence matches the stored PIN the relay energizes the solenoid and the lock opens.
+Embedded systems lab project: a door lock you open by drawing your secret gesture in the air.
+Each user enrols one secret gesture of their own. Hold the button, draw the gesture with the
+MPU-6050 wand, and if it matches any enrolled user's secret gesture the relay energizes the solenoid
+and the lock opens.
 
 ## Hardware
 
@@ -10,7 +11,7 @@ sequence matches the stored PIN the relay energizes the solenoid and the lock op
 |------|------|
 | STM32 Nucleo-F411RE | Main controller |
 | MPU-6050 (I2C) | Accelerometer/gyro that captures the gestures |
-| KY-004 push button | Start / confirm PIN entry |
+| KY-004 push button | Held for exactly the length of one gesture |
 | KY-019 5V relay module | Switches the solenoid supply |
 | 5V solenoid lock | The lock itself |
 | ESP32 (UART) | Wi-Fi and the web IoT dashboard |
@@ -65,6 +66,14 @@ The FastAPI backend (`backend/`) and React frontend (`frontend/`) run alongside 
 Supabase) and an MQTT broker (`docker-compose.yml`).
 
 > **Upgrade note (web password split):** Signing in uses a typed web password (min 8 chars) stored
-> in `users.password_hash`, separate from `user_lock_pins`. Accounts created before this change
-> stored gesture hashes and cannot sign in — wipe the `users` table (or run `docker compose down -v`
-> for local Postgres) and re-register accounts when deploying this update.
+> in `users.password_hash`. Accounts created before this change stored gesture hashes and cannot
+> sign in — wipe the `users` table (or run `docker compose down -v` for local Postgres) and
+> re-register accounts when deploying this update.
+
+> **Upgrade note (wand PIN removed):** The four-stroke wand PIN is gone, and with it the
+> `user_lock_pins` table, which the backend no longer reads or creates. A database that already has
+> it keeps it until you drop it; nothing else references it, so this is safe at any time:
+>
+> ```sql
+> DROP TABLE IF EXISTS user_lock_pins;
+> ```
