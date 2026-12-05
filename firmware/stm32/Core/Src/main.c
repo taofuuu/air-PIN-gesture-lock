@@ -25,6 +25,7 @@
 #include "button.h"
 #include "imu.h"
 #include "link.h"
+#include "rebuild.h"
 #include "relay.h"
 #include "secret.h"
 #include "store.h"
@@ -33,13 +34,21 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+typedef enum
+{
+  LOCK_READY,         // the secret gestures in flash were described by this model
+  LOCK_REBUILDING,    // asked the ESP32 for every enrolled user's takes (ADR 0005): opens for nobody
+  LOCK_REBUILD_WAIT,  // the rebuild failed: ask again later, still opening for nobody
+} lock_state_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define SAMPLE_PERIOD_MS 10
 #define MAX_READ_FAILS   10  // consecutive failed reads before re-running imu_init()
+#define LINK_RX_SIZE     1024u    // what the ESP32 may send while the loop is busy: ~90 ms at 115200 baud
+#define REBUILD_SILENCE_MS 30000u // no take for this long after REBUILD: ask again (the ESP32 may have been off)
+#define REBUILD_RETRY_MS   60000u // after REBUILD FAIL or a flash failure
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -54,11 +63,18 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-static imu_sample_t recording[SECRET_MAX_SAMPLES];  // one button hold
+static imu_sample_t recording[SECRET_MAX_SAMPLES];  // one button hold, or while rebuilding one received take
 static size_t recorded;
 static secret_gesture_t stored[STORE_MAX_SLOTS];  // read back from flash for each gesture
 static uint8_t link_rx_byte;
-static volatile uint8_t link_open_requested;
+// Bytes from the ESP32: the UART interrupt adds them, the loop feeds them to link.c (no parsing in the interrupt)
+static volatile uint8_t link_rx[LINK_RX_SIZE];
+static volatile uint16_t link_rx_head, link_rx_tail;
+static volatile uint8_t link_rx_lost;  // a byte was lost: LINK_LOST_BYTE goes in before the next one
+static uint32_t model;                 // secret_model(), worked out once at boot
+static lock_state_t lock_state;
+static uint32_t lock_state_ms;         // when REBUILD was sent, a take last came, or the rebuild failed
+static rebuild_t rebuild;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -108,6 +124,132 @@ static void finish_gesture(void)
   else
     link_send_unlock_fail();
 }
+
+static void remote_open(void)
+{
+  printf("REMOTE OPEN\r\n");
+  if (relay_open(HAL_GetTick()))
+  {
+    printf("UNLOCK\r\n");
+    link_send_unlock_ok();
+  }
+  else
+    link_send_unlock_fail();
+}
+
+/* ADR 0005: the secret gestures in flash weren't described by this model, or a rebuild never finished.
+ * Erase them and ask the ESP32 for every enrolled user's takes. The erase comes first: it stalls the CPU
+ * for 1-2 s, when the ESP32 has no reason to be sending. */
+static void start_rebuild(void)
+{
+  printf("REBUILD, model %08lx\r\n", (unsigned long)model);
+  if (!store_is_empty() && store_erase_all() != 0)
+    printf("flash failed\r\n");  // storing will fail too, and the rebuild be tried again
+  rebuild_start(&rebuild);
+  link_accept_takes(recording, SECRET_MAX_SAMPLES);
+  link_send_rebuild();
+  lock_state = LOCK_REBUILDING;
+  lock_state_ms = HAL_GetTick();
+}
+
+static void rebuild_later(const char *why)
+{
+  printf("REBUILD FAILED, %s: again in %lu s\r\n", why, (unsigned long)(REBUILD_RETRY_MS / 1000));
+  link_accept_takes(NULL, 0);
+  lock_state = LOCK_REBUILD_WAIT;
+  lock_state_ms = HAL_GetTick();
+}
+
+static void finish_rebuild(void)
+{
+  if (rebuild_finish(&rebuild) != 0 || store_stamp(model) != 0)
+  {
+    rebuild_later("flash failed");
+    return;
+  }
+  link_accept_takes(NULL, 0);
+  lock_state = LOCK_READY;
+  printf("READY, %u secret gestures, %u users must enrol again\r\n", (unsigned)rebuild.stored,
+         (unsigned)rebuild.lost);
+}
+
+static void handle_link(link_event_t ev)
+{
+  switch (ev.cmd)
+  {
+  case LINK_CMD_OPEN:
+    remote_open();  // still works while rebuilding: the dashboard's user is not opening by gesture
+    break;
+  case LINK_CMD_FORGET:
+    printf("FORGET %ld\r\n", (long)ev.slot);
+    if (store_erase(ev.slot) != 0)
+      printf("flash failed\r\n");
+    break;
+  case LINK_CMD_TAKE_RECEIVED:
+    // Described (and maybe stored) before the answer, so the next take can't arrive during a flash write
+    if (lock_state == LOCK_REBUILDING)
+    {
+      rebuild_take(&rebuild, ev.slot, ev.take, recording, ev.samples);
+      lock_state_ms = HAL_GetTick();
+    }
+    link_take_used();
+    link_send_rec_answer(ev.slot, ev.take, lock_state == LOCK_REBUILDING);
+    break;
+  case LINK_CMD_TAKE_REFUSED:
+    if (lock_state == LOCK_REBUILDING)
+      lock_state_ms = HAL_GetTick();  // the ESP32 is sending: it will send that take again
+    link_send_rec_answer(ev.slot, ev.take, 0);
+    break;
+  case LINK_CMD_REBUILD_DONE:
+    if (lock_state == LOCK_REBUILDING)
+      finish_rebuild();
+    break;
+  case LINK_CMD_REBUILD_FAIL:
+    if (lock_state == LOCK_REBUILDING)
+      rebuild_later("the ESP32 could not send the takes");
+    break;
+  case LINK_CMD_TAKE_ANSWER:  // this board sends no takes yet: how an enrolment starts on it is still open (#62)
+  case LINK_CMD_NONE:
+    break;
+  }
+}
+
+/* Feeds link.c what the UART interrupt has kept, and asks again for a rebuild that has gone quiet. */
+static void service_link(void)
+{
+  while (link_rx_tail != link_rx_head)
+  {
+    uint8_t byte = link_rx[link_rx_tail];
+    link_rx_tail = (uint16_t)((link_rx_tail + 1u) % LINK_RX_SIZE);
+    handle_link(link_feed_byte(byte, HAL_GetTick()));
+  }
+  handle_link(link_poll(HAL_GetTick()));
+
+  uint32_t quiet = HAL_GetTick() - lock_state_ms;
+  if ((lock_state == LOCK_REBUILDING && quiet > REBUILD_SILENCE_MS) ||
+      (lock_state == LOCK_REBUILD_WAIT && quiet > REBUILD_RETRY_MS))
+    start_rebuild();
+}
+
+/* Called only from the UART interrupt. A byte with no room is lost, and LINK_LOST_BYTE takes its place
+ * once there is room, so the line it was in reads as junk. */
+static void link_rx_put(uint8_t byte)
+{
+  unsigned room = (LINK_RX_SIZE + link_rx_tail - link_rx_head - 1u) % LINK_RX_SIZE;
+  if (room < (link_rx_lost ? 2u : 1u))
+  {
+    link_rx_lost = 1;
+    return;
+  }
+  if (link_rx_lost)
+  {
+    link_rx[link_rx_head] = LINK_LOST_BYTE;
+    link_rx_head = (uint16_t)((link_rx_head + 1u) % LINK_RX_SIZE);
+    link_rx_lost = 0;
+  }
+  link_rx[link_rx_head] = byte;
+  link_rx_head = (uint16_t)((link_rx_head + 1u) % LINK_RX_SIZE);
+}
 /* USER CODE END 0 */
 
 /**
@@ -152,7 +294,11 @@ int main(void)
   link_init_uart(&huart1);
   HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
   next_sample = HAL_GetTick();
-  printf("READY, %u secret gestures\r\n", (unsigned)store_load(stored));
+  model = secret_model();
+  if (store_is_stamped(model))
+    printf("READY, %u secret gestures\r\n", (unsigned)store_load(stored));
+  else
+    start_rebuild();  // a new model, a store from before stamps, or a rebuild cut short
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -171,32 +317,25 @@ int main(void)
       next_sample = HAL_GetTick();  // first sample now, not at the old schedule
       break;
     case BUTTON_GESTURE:
-      finish_gesture();
+      if (lock_state == LOCK_READY)
+        finish_gesture();
+      else
+        printf("REBUILDING, not read\r\n");  // neither a match nor a failed attempt
       break;
     case BUTTON_DOUBLE_TAP:  // nothing to reset: one hold is one whole attempt
     case BUTTON_NONE:
       break;
     }
 
-    if (link_open_requested)
-    {
-      link_open_requested = 0;
-      printf("REMOTE OPEN\r\n");
-      if (relay_open(HAL_GetTick()))
-      {
-        printf("UNLOCK\r\n");
-        link_send_unlock_ok();
-      }
-      else
-        link_send_unlock_fail();
-    }
+    service_link();
 
     int unlocked = relay_update(HAL_GetTick());
     HAL_GPIO_WritePin(RELAY_GPIO_Port, RELAY_Pin, unlocked ? RELAY_ON : RELAY_OFF);
     HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, unlocked ? GPIO_PIN_SET : GPIO_PIN_RESET);  // shows it without the relay
 
     // Signed difference keeps working when the tick counter wraps around
-    if (button_held() && (int32_t)(HAL_GetTick() - next_sample) >= 0)
+    // While rebuilding, recording holds the take crossing the link: a hold isn't recorded
+    if (lock_state == LOCK_READY && button_held() && (int32_t)(HAL_GetTick() - next_sample) >= 0)
     {
       next_sample += SAMPLE_PERIOD_MS;
       // Holds longer than the 6 s a secret gesture may take keep only their start
@@ -413,8 +552,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
   if (huart->Instance == USART1)
   {
-    if (link_feed_byte(link_rx_byte) == LINK_CMD_OPEN)
-      link_open_requested = 1;
+    link_rx_put(link_rx_byte);
     HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
   }
 }
@@ -423,7 +561,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
   if (huart->Instance == USART1)
   {
-    link_rx_reset();
+    link_rx_lost = 1;  // an overrun or a garbled byte: the line it was in must not be read
     HAL_UART_Receive_IT(&huart1, &link_rx_byte, 1);
   }
 }

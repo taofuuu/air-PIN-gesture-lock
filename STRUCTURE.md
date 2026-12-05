@@ -29,7 +29,7 @@ air-PIN-gesture-lock/
 ├── firmware/
 │   ├── stm32/                STM32CubeIDE project, NUCLEO-F411RE          shared
 │   │   ├── *.ioc             CubeMX pins and peripherals                 shared
-│   │   ├── test/             PC unit tests (secret, store, button, relay, link)
+│   │   ├── test/             PC unit tests (secret, store, button, relay, link, take, rebuild)
 │   │   └── Core/
 │   │       ├── AI/           network code generated from ml/model/       ML
 │   │       ├── Inc/          one header per module = the interfaces below
@@ -40,7 +40,9 @@ air-PIN-gesture-lock/
 │   │           ├── relay.c   KY-019: one timed unlock pulse, cooldown    STM32
 │   │           ├── secret.c  ml/lock.py's enrol and read, with the network ML
 │   │           ├── store.c   secret gestures in flash, one per slot      ML
+│   │           ├── rebuild.c secret gestures again from the database's takes  STM32
 │   │           ├── link.c    UART messages to and from the ESP32         ESP32
+│   │           ├── take.c    one enrolment take's framing, both ways     STM32
 │   │           └── tool_*.c  bench firmware, one per build configuration (tool.h)
 │   └── esp32/                ESP32 UART <-> MQTT bridge                  ESP32
 │       ├── esp32_bridge/     Arduino IDE sketch and config template      ESP32
@@ -89,6 +91,7 @@ the same settings, so changing them means re-recording.
 int secret_describe(const imu_sample_t *samples, size_t n, float description[32]);  // 0, or SECRET_UNSURE
 secret_enrol_t secret_enrol(const float tries[5][32], float secret[32], int *try_number);
 int secret_read(const imu_sample_t *samples, size_t n, const secret_gesture_t *stored, size_t count);
+uint32_t secret_model(void);  // CRC-32 of the network's weights
 ```
 
 One button hold = one gesture: recording starts when the button is pressed and stops when it
@@ -109,18 +112,31 @@ int store_add(const secret_gesture_t *gesture);  // replaces any its slot had
 int store_erase(int32_t slot);                   // FORGET <slot>
 int store_erase_all(void);                       // before a rebuild
 size_t store_load(secret_gesture_t out[STORE_MAX_SLOTS]);
+int store_stamp(uint32_t model);                 // once a rebuild has stored everyone
+int store_is_stamped(uint32_t model);
+int store_is_empty(void);
 ```
 
 Up to 16 secret gestures, one per slot, in the last flash sector, so they survive a power cycle.
 With none stored, the lock opens for nobody but a remote `OPEN`.
+
+The sector also carries a stamp: the `secret_model()` that described what it holds, written last.
+At boot the lock opens by gesture only if the stamp matches the model it was flashed with. A new
+model, a sector from before stamps, an erase, or a rebuild cut short by a reset all leave it unstamped,
+and the lock rebuilds (interface 4). The GestureTest bench build stamps after each enrolment, so what
+it enrols survives into the lock build. A change to how recordings are prepared that keeps the same
+weights is not a new model: retrain, or erase the sector.
 
 **4. STM32 to ESP32** (`link.h`, UART 115200 8N1, one text line per message)
 
 ```
 STM32 -> ESP32:  MATCH <slot>    NO MATCH     UNSURE
                  UNLOCK OK       UNLOCK FAIL
+                 REBUILD         (send me every enrolled user's takes)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
                  FORGET <slot>   (that slot's user was deleted)
+                 REBUILD DONE    (every take was sent and answered REC OK)
+                 REBUILD FAIL    (the download or a take failed: nothing more is coming)
 Either way:      REC <slot> <take> <rows> ... END <crc32>    REC OK / REC FAIL   (one enrolment take)
 ```
 
@@ -187,12 +203,23 @@ receiver:  REC OK <slot> <take>    or    REC FAIL <slot> <take>
   `OPEN` or `FORGET` during a rebuild ever waits, for one take, under 2 s. No `MATCH` or `UNLOCK` is
   produced during a transfer: the wand is reserved while someone enrols, and the lock opens for nobody
   while it rebuilds ([ADR 0005](docs/adr/0005-enrolment-recordings-in-the-hosted-database.md)).
-- **Buffers.** The STM32 keeps a take in the buffer the model reads anyway, up to about 18 KB for a
-  six-second take. The ESP32 holds one whole take, never a user's five, between the wire and HTTPS,
+- **Buffers.** The STM32 keeps a take's gesture rows in the buffer a hold is recorded into, about
+  7 KB for a six-second take, and checks the lead-in rows without keeping them. The ESP32 holds one whole take, never a user's five, between the wire and HTTPS,
   so a slow request never stalls the wire mid-take.
 
-The lines that ask for an enrolment take or a rebuild, and that mark a rebuild's last take, belong
-to the STM32 and ESP32 issues that implement this (#62, #63) and are not defined here.
+**Rebuild** ([ADR 0005](docs/adr/0005-enrolment-recordings-in-the-hosted-database.md)). When the
+store is unstamped at boot (interface 3), the STM32 erases the sector, sends `REBUILD` and opens for
+nobody by gesture until it finishes; a remote `OPEN` and `FORGET` still work. The ESP32 downloads every
+enrolled user's takes and sends them one take at a time, each user's five together, then `REBUILD DONE`.
+The STM32 describes each take as it arrives and enrols a user once their fifth is in, the way the board
+enrols anyone. A user it cannot enrol under this model (a take now junk, tries that no longer agree, or
+takes missing) is skipped and the rest are stored: they must enrol again. After `REBUILD DONE` it stamps
+the sector and opens again. After `REBUILD FAIL`, a flash failure, or 30 s with no take after `REBUILD`
+(the ESP32 may have been off), it erases and asks again, after 60 s for a failure.
+
+The line that tells the STM32 an enrolment has started, and for which slot, belongs to #62 and #63 and
+is not defined yet. The STM32's sending side of a take is written and tested (`take.h`) but not wired
+into the lock until it is.
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.

@@ -122,12 +122,54 @@ static void test_a_replace_cut_short_holds_the_slot_once(void)
 static void test_leftover_bytes_are_not_held(void)
 {
   store_erase_all();
-  records[0] = (record_t){0xffffffffu, {3, {1000, 1000}}};  // not unit length
-  records[1] = (record_t){0xffffffffu, {4, {NAN}}};
+  records[FIRST] = (record_t){0xffffffffu, {3, {1000, 1000}}};  // not unit length
+  records[FIRST + 1] = (record_t){0xffffffffu, {4, {NAN}}};
   secret_gesture_t all[STORE_MAX_SLOTS];
   assert(store_load(all) == 0);
   secret_gesture_t too_long = {5, {2}};
   assert(store_add(&too_long) == -1);
+}
+
+static void test_a_stamp_marks_the_model_until_an_erase(void)
+{
+  store_erase_all();
+  assert(store_is_empty() && !store_is_stamped(7));
+  add(3, 1);
+  assert(!store_is_empty() && !store_is_stamped(7));
+  assert(store_stamp(7) == 0 && store_is_stamped(7) && !store_is_stamped(8));
+  assert(store_stamp(7) == 0);   // stamping again with the same model is no change
+  assert(store_stamp(8) == -1);  // another model needs an erase first, which is a rebuild
+  assert(store_is_stamped(7));
+  store_erase(3);
+  assert(store_is_stamped(7));   // forgetting a user keeps the rest current
+  assert(store_erase_all() == 0 && !store_is_stamped(7));
+}
+
+static void test_compaction_keeps_the_stamp(void)
+{
+  store_erase_all();
+  add(100, 3);
+  assert(store_stamp(42) == 0);
+  for (int i = 0; i < 3000; i++)  // compacts several times
+    assert(add(i % 5, i) == 0);
+  assert(store_is_stamped(42) && held(100) == 3);
+}
+
+static void test_a_stamp_cut_short_is_no_stamp(void)
+{
+  store_erase_all();
+  add(1, 1);
+  stamp()->model = 9;  // power lost after the model word, before the magic
+  assert(!store_is_stamped(9));
+}
+
+static void test_a_record_from_before_the_stamp_is_no_stamp(void)
+{
+  // Firmware before the stamp kept its first record where the stamp now is
+  store_erase_all();
+  records[0] = (record_t){0xffffffffu, made_up(4, 1)};
+  assert(!store_is_stamped(4) && !store_is_empty());
+  assert(store_stamp(7) == -1);  // so a rebuild has to erase it first
 }
 
 int main(void)
@@ -141,6 +183,10 @@ int main(void)
   test_the_sector_filling_up_keeps_what_is_held();
   test_a_replace_cut_short_holds_the_slot_once();
   test_leftover_bytes_are_not_held();
+  test_a_stamp_marks_the_model_until_an_erase();
+  test_compaction_keeps_the_stamp();
+  test_a_stamp_cut_short_is_no_stamp();
+  test_a_record_from_before_the_stamp_is_no_stamp();
   puts("ok");
   return 0;
 }

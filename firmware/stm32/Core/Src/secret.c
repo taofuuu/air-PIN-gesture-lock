@@ -10,6 +10,7 @@
 #include "network.h"
 #include "network_data.h"
 #include "secret.h"
+#include "take.h"
 
 #define POINTS SECRET_GESTURE_MODEL_POINTS
 #define LENGTH SECRET_GESTURE_MODEL_DESCRIPTION_LENGTH
@@ -211,4 +212,9 @@ int secret_read(const imu_sample_t *samples, size_t n, const secret_gesture_t *s
       nearest = i, nearest_apart = apart;
   }
   return nearest_apart <= SECRET_GESTURE_MODEL_THRESHOLD ? stored[nearest].slot : SECRET_NO_MATCH;
+}
+
+uint32_t secret_model(void)
+{
+  return take_crc32(0, s_network_weights_array_u64, sizeof s_network_weights_array_u64);
 }

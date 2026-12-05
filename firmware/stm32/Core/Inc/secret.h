@@ -37,4 +37,9 @@ secret_enrol_t secret_enrol(const float tries[SECRET_TRIES][SECRET_GESTURE_MODEL
  * or SECRET_UNSURE for junk, as lock.py's Lock.read. Nothing stored opens for nobody. */
 int secret_read(const imu_sample_t *samples, size_t n, const secret_gesture_t *stored, size_t count);
 
+/* The model in use, as the CRC-32 of the network's weights. The store is stamped with it, so a board
+ * flashed with a new model rebuilds its secret gestures before it opens (ADR 0005). A change to how
+ * recordings are prepared, with the same weights, is not a new model: retrain or erase the store. */
+uint32_t secret_model(void);
+
 #endif /* SECRET_H */

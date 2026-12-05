@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 typedef uint8_t ai_u8;
+typedef uint64_t ai_u64;
 typedef void *ai_handle;
 typedef struct { ai_handle data; } ai_buffer;
 typedef struct { int type, code; } ai_error;

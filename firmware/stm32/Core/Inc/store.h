@@ -20,11 +20,22 @@ int store_add(const secret_gesture_t *gesture);
 /* Erases one slot (FORGET <slot>, #59); a slot that isn't held is no error. Returns 0, or -1 if flash failed. */
 int store_erase(int32_t slot);
 
-/* Erases every slot (before a rebuild, #62). Returns 0, or -1 if flash failed. Takes 1-2 s, with
- * interrupts still running but the CPU stalled on any flash read. */
+/* Erases every slot and the stamp (before a rebuild, #62). Returns 0, or -1 if flash failed. Takes 1-2 s,
+ * with interrupts still running but the CPU stalled on any flash read. */
 int store_erase_all(void);
 
 /* Copies every slot held into out, in no particular order, and returns how many. */
 size_t store_load(secret_gesture_t out[STORE_MAX_SLOTS]);
+
+/* Marks everything held as described by model, the network's version (ADR 0005). Stamp once every
+ * gesture is stored: an erase clears the stamp, and nothing else can change it. Returns 0, or -1 if the
+ * sector already carries another stamp or flash failed. */
+int store_stamp(uint32_t model);
+
+/* Whether the sector is stamped with model. Not stamped means the lock must rebuild before it opens. */
+int store_is_stamped(uint32_t model);
+
+/* Whether the whole sector is erased, so a rebuild can skip erasing it (and wearing it) again. */
+int store_is_empty(void);
 
 #endif /* STORE_H */

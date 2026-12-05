@@ -3,13 +3,16 @@
 #include <stdio.h>
 #include <string.h>
 
-#define LINK_RX_BUF_SIZE 64
+#include "take.h"
+
+#define LINK_RX_BUF_SIZE 64  // the longest line, a 43-character row, fits
 #define LINK_TX_BUF_SIZE 32
 
 static link_tx_fn g_tx_fn = NULL;
 static char g_rx_buf[LINK_RX_BUF_SIZE];
 static size_t g_rx_len = 0;
 static int g_rx_overflow = 0;
+static take_rx_t g_take_rx;
 
 #ifdef USE_HAL_DRIVER
 static UART_HandleTypeDef *g_huart = NULL;
@@ -33,6 +36,7 @@ void link_init(link_tx_fn tx_fn)
 {
   g_tx_fn = tx_fn;
   link_rx_reset();
+  take_rx_init(&g_take_rx, NULL, 0);
 }
 
 void link_rx_reset(void)
@@ -80,7 +84,102 @@ void link_send_unlock_fail(void)
   send_line("UNLOCK FAIL\n");
 }
 
-static link_cmd_t parse_completed_line(void)
+void link_send_rebuild(void)
+{
+  send_line("REBUILD\n");
+}
+
+void link_send_rec_answer(int32_t slot, int take, int ok)
+{
+  char buf[LINK_TX_BUF_SIZE];
+  int n = snprintf(buf, sizeof(buf), "REC %s %ld %d\n", ok ? "OK" : "FAIL", (long)slot, take);
+  if (n > 0 && (size_t)n < sizeof(buf) && g_tx_fn != NULL)
+  {
+    g_tx_fn((const uint8_t *)buf, (size_t)n);
+  }
+}
+
+static uint32_t send_row(uint32_t crc, const imu_sample_t *s, int btn)
+{
+  char row[TAKE_ROW_MAX + 1];
+  size_t n = take_format_row(row, s, btn);
+  row[n++] = '\n';  // the CRC covers each row and one '\n'
+  if (g_tx_fn != NULL)
+  {
+    g_tx_fn((const uint8_t *)row, n);
+  }
+  return take_crc32(crc, row, n);
+}
+
+void link_send_take(int32_t slot, int take, const imu_sample_t *lead_in, size_t n_lead,
+                    const imu_sample_t *gesture, size_t n)
+{
+  char buf[LINK_TX_BUF_SIZE];
+  snprintf(buf, sizeof(buf), "REC %ld %d %u\n", (long)slot, take, (unsigned)(n_lead + n));
+  send_line(buf);
+  uint32_t crc = 0;
+  for (size_t i = 0; i < n_lead; i++)
+  {
+    crc = send_row(crc, &lead_in[i], 0);
+  }
+  for (size_t i = 0; i < n; i++)
+  {
+    crc = send_row(crc, &gesture[i], 1);
+  }
+  snprintf(buf, sizeof(buf), "END %08lx\n", (unsigned long)crc);
+  send_line(buf);
+}
+
+void link_accept_takes(imu_sample_t *buffer, size_t capacity)
+{
+  take_rx_init(&g_take_rx, buffer, capacity);
+}
+
+void link_take_used(void)
+{
+  take_rx_release(&g_take_rx);
+}
+
+static link_event_t take_event(take_rx_result_t result)
+{
+  link_event_t ev = {LINK_CMD_NONE, 0, 0, 0, 0};
+  if (result == TAKE_RX_RECEIVED)
+  {
+    ev = (link_event_t){LINK_CMD_TAKE_RECEIVED, g_take_rx.slot, g_take_rx.take, 0, g_take_rx.n};
+  }
+  else if (result == TAKE_RX_REFUSED)
+  {
+    ev = (link_event_t){LINK_CMD_TAKE_REFUSED, g_take_rx.refused_slot, g_take_rx.refused_take, 0, 0};
+  }
+  return ev;
+}
+
+/* "FORGET <slot>": a plain non-negative int32, as ADR 0008's slots are. */
+static int parse_forget(const char *line, int32_t *slot)
+{
+  const char *p = line + 7;
+  if (strncmp(line, "FORGET ", 7) != 0 || *p < '0' || *p > '9' || (*p == '0' && p[1] != '\0'))
+  {
+    return 0;
+  }
+  int64_t v = 0;
+  for (; *p >= '0' && *p <= '9'; p++)
+  {
+    v = v * 10 + (*p - '0');
+    if (v > 2147483647)
+    {
+      return 0;
+    }
+  }
+  if (*p != '\0')
+  {
+    return 0;
+  }
+  *slot = (int32_t)v;
+  return 1;
+}
+
+static link_event_t parse_completed_line(uint32_t now_ms)
 {
   /* Trim trailing CR/spaces/tabs */
   while (g_rx_len > 0 &&
@@ -92,26 +191,52 @@ static link_cmd_t parse_completed_line(void)
   }
   g_rx_buf[g_rx_len] = '\0';
 
-  link_cmd_t cmd = LINK_CMD_NONE;
-  if (!g_rx_overflow && strcmp(g_rx_buf, "OPEN") == 0)
+  // An overlong line is never a valid one, but in the middle of a take it still refuses the take
+  const char *line = g_rx_overflow ? "!" : g_rx_buf;
+  link_event_t ev = take_event(take_rx_line(&g_take_rx, line, now_ms));
+  int32_t slot;
+  int take, ok;
+
+  // While a take is crossing every line is one of its rows, so nothing else is read until END
+  if (ev.cmd == LINK_CMD_NONE && g_take_rx.state != TAKE_RX_ROWS)
   {
-    cmd = LINK_CMD_OPEN;
+    if (strcmp(line, "OPEN") == 0)
+    {
+      ev.cmd = LINK_CMD_OPEN;
+    }
+    else if (strcmp(line, "REBUILD DONE") == 0)
+    {
+      ev.cmd = LINK_CMD_REBUILD_DONE;
+    }
+    else if (strcmp(line, "REBUILD FAIL") == 0)
+    {
+      ev.cmd = LINK_CMD_REBUILD_FAIL;
+    }
+    else if (parse_forget(line, &slot))
+    {
+      ev = (link_event_t){LINK_CMD_FORGET, slot, 0, 0, 0};
+    }
+    else if (take_parse_answer(line, &slot, &take, &ok))
+    {
+      ev = (link_event_t){LINK_CMD_TAKE_ANSWER, slot, take, ok, 0};
+    }
   }
 
   g_rx_len = 0;
   g_rx_overflow = 0;
-  return cmd;
+  return ev;
 }
 
-link_cmd_t link_feed_byte(uint8_t byte)
+link_event_t link_feed_byte(uint8_t byte, uint32_t now_ms)
 {
+  const link_event_t none = {LINK_CMD_NONE, 0, 0, 0, 0};
   if (byte == '\n')
   {
-    return parse_completed_line();
+    return parse_completed_line(now_ms);
   }
   if (byte == '\r')
   {
-    return LINK_CMD_NONE;
+    return none;
   }
 
   if (g_rx_len + 1 < sizeof(g_rx_buf))
@@ -122,23 +247,28 @@ link_cmd_t link_feed_byte(uint8_t byte)
   {
     g_rx_overflow = 1;
   }
-  return LINK_CMD_NONE;
+  return none;
 }
 
-link_cmd_t link_feed_bytes(const uint8_t *data, size_t len)
+link_event_t link_feed_bytes(const uint8_t *data, size_t len, uint32_t now_ms)
 {
-  link_cmd_t result = LINK_CMD_NONE;
+  link_event_t result = {LINK_CMD_NONE, 0, 0, 0, 0};
   if (data == NULL)
   {
-    return LINK_CMD_NONE;
+    return result;
   }
   for (size_t i = 0; i < len; i++)
   {
-    link_cmd_t cmd = link_feed_byte(data[i]);
-    if (cmd != LINK_CMD_NONE)
+    link_event_t ev = link_feed_byte(data[i], now_ms);
+    if (ev.cmd != LINK_CMD_NONE)
     {
-      result = cmd;
+      result = ev;
     }
   }
   return result;
+}
+
+link_event_t link_poll(uint32_t now_ms)
+{
+  return take_event(take_rx_poll(&g_take_rx, now_ms));
 }
