@@ -148,7 +148,8 @@ class MqttBridgeService:
     def publish_command(self, command: str) -> bool:
         if self._client is None or not self._client.is_connected():
             return False
-        self._pending_match = None  # the UNLOCK OK an OPEN causes must not credit an earlier MATCH
+        if command == "OPEN":
+            self._pending_match = None  # the UNLOCK OK an OPEN causes must not credit an earlier MATCH
         info = self._client.publish(self._settings.mqtt_topic_cmd, payload=command, qos=1)
         return info.rc == mqtt.MQTT_ERR_SUCCESS
 

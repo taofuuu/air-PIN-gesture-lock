@@ -9,7 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
-from tests.helpers import force_role
+from tests.helpers import FakeMqttClient, force_role
 
 
 def _make_client(ttl_seconds: float = 300.0):
@@ -28,6 +28,7 @@ def _make_client(ttl_seconds: float = 300.0):
         enrolment_ttl_seconds=ttl_seconds,
     )
     app = create_app(settings_override=settings, session_factory=TestingSessionLocal)
+    app.state.mqtt_bridge._client = FakeMqttClient()  # enrolling tells the lock, so it needs a broker
 
     def _override_get_db():
         db = TestingSessionLocal()

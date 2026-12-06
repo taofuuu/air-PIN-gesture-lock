@@ -133,6 +133,7 @@ def create_app(
         on_parsed_event=_handle_hardware_event,
         retired_slots=_retired_slots,
     )
+    capture_manager.on_enrolment_released = lambda: mqtt_bridge.publish_command("ENROL STOP")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import secrets
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 
@@ -32,6 +32,8 @@ class GestureCaptureManager:
     def __init__(self) -> None:
         self._active: ActiveCapture | None = None
         self._lock = asyncio.Lock()
+        # The lock records the takes, so it must hear when an enrolment ends; create_app sends ENROL STOP.
+        self.on_enrolment_released: Callable[[], object] = lambda: None
 
     def _is_expired(self, capture: ActiveCapture | None) -> bool:
         return capture is None or time.monotonic() >= capture.expires_monotonic
@@ -111,22 +113,24 @@ class GestureCaptureManager:
             }
             return self._active.owner_user_id
 
-    async def stop_capture(self, token: str) -> bool:
+    async def _release(self, owns: Callable[[ActiveCapture], bool]) -> bool:
         async with self._lock:
-            if self._active is not None and secrets.compare_digest(self._active.token, token):
-                self._active = None
-                return True
-        return False
+            released = self._active
+            if released is None or not owns(released):
+                return False
+            self._active = None
+        if released.enrolment_slot is not None:
+            self.on_enrolment_released()
+        return True
+
+    async def stop_capture(self, token: str) -> bool:
+        return await self._release(lambda c: secrets.compare_digest(c.token, token))
 
     async def stop_for_token(self, owner_token_id: uuid.UUID) -> None:
-        async with self._lock:
-            if self._active is not None and self._active.owner_token_id == owner_token_id:
-                self._active = None
+        await self._release(lambda c: c.owner_token_id == owner_token_id)
 
     async def stop_for_user(self, owner_user_id: uuid.UUID) -> None:
-        async with self._lock:
-            if self._active is not None and self._active.owner_user_id == owner_user_id:
-                self._active = None
+        await self._release(lambda c: c.owner_user_id == owner_user_id)
 
     async def stop_all(self) -> None:
         async with self._lock:

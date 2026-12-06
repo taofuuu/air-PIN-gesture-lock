@@ -13,9 +13,9 @@ RECORDINGS_PER_ENROLMENT = 5
 SAMPLE_RATE_HZ = 100.0
 
 HEADER = "ax,ay,az,gx,gy,gz,btn"
-# Keep in step with ml/collect.py (ADR 0009); #43 raises MAX_SAMPLES to 600 for secret gestures.
+# Keep in step with ml/collect.py (ADR 0009): 0.3-6.0 s, room for a secret gesture.
 LEAD_IN = 5
-MIN_SAMPLES, MAX_SAMPLES = 30, 200
+MIN_SAMPLES, MAX_SAMPLES = 30, 600
 MAX_RECORDING_BYTES = (1 + LEAD_IN + MAX_SAMPLES) * 45  # the longest row is 43 characters plus \r\n
 
 

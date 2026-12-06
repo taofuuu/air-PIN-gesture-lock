@@ -97,6 +97,10 @@ async def start_enrolment(
         await manager.stop_capture(capture["capture_token"])
         raise
     await manager.set_enrolment_slot(capture["capture_token"], enrolment.slot)
+    # The lock records the takes, so an enrolment it never hears about must not hold the wand.
+    if not request.app.state.mqtt_bridge.publish_command(f"ENROL {enrolment.slot}"):
+        await manager.stop_capture(capture["capture_token"])
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="lock unreachable")
     return EnrolmentStartResponse(**capture, slot=enrolment.slot)
 
 

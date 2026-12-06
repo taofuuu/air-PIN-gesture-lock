@@ -1,6 +1,5 @@
 import hashlib
 import os
-from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -12,6 +11,7 @@ from app.main import create_app
 from app.models import EnrolmentRecording
 from app.services.mqtt_bridge import MqttBridgeService
 from app.services.ws_hub import WebSocketHub
+from tests.helpers import FakeMqttClient
 
 DEVICE_TOKEN = "test-device-token-0123456789abcdefghijklmnop"
 DEVICE = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
@@ -50,6 +50,7 @@ class _Harness:
 
     def __enter__(self) -> TestClient:
         self.client = TestClient(self.app).__enter__()
+        self.client.app.state.mqtt_bridge._client = FakeMqttClient()  # a broker that takes every publish
         return self.client
 
     def __exit__(self, *exc):
@@ -170,7 +171,7 @@ def test_a_malformed_recording_is_never_stored():
         good + "1,2,3,4,5,6,2\r\n",  # btn not 0 or 1
         good + "32768,0,0,0,0,0,1\r\n",  # outside int16
         good + "a,0,0,0,0,0,1\r\n",  # not an integer
-        "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,1\r\n" * 201,  # longer than ml/collect.py allows
+        "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,1\r\n" * 601,  # longer than ml/collect.py allows
         "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,1\r\n" * 29,  # shorter than ml/collect.py allows
         "ax,ay,az,gx,gy,gz,btn\r\n" + "0,0,0,0,0,0,0\r\n" * 6 + "0,0,0,0,0,0,1\r\n" * 30,  # lead-in too long
         good + "0,0,0,0,0,0,0\r\n",  # btn released inside the gesture
@@ -182,6 +183,15 @@ def test_a_malformed_recording_is_never_stored():
         for bad in bad_recordings:
             assert _upload(client, slot, 1, bad).status_code in (413, 422), bad[-40:]
         assert client.get("/api/enrolment", headers=alice).json()["recordings_stored"] == 0
+
+
+def test_the_longest_recording_ml_collect_keeps_is_stored():
+    longest = "-32768," * 6
+    csv_text = "ax,ay,az,gx,gy,gz,btn\r\n" + f"{longest}0\r\n" * 5 + f"{longest}1\r\n" * 600  # six seconds
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+        assert _upload(client, slot, 1, csv_text).status_code == 200
 
 
 def test_a_take_sent_again_replaces_the_earlier_copy():
@@ -214,44 +224,47 @@ def test_enrolment_reserves_the_wand():
         client.delete(f"/api/gesture-capture/{bob_start['capture_token']}", headers=bob)
 
 
-class _FakeMqttClient:
-    """Stands in for paho's client at the bridge's edge and keeps what was published."""
-
-    def __init__(self):
-        self.published: list[tuple[str, str, int, bool]] = []
-
-    def is_connected(self) -> bool:
-        return True
-
-    def loop_stop(self):
-        pass
-
-    def disconnect(self):
-        pass
-
-    def subscribe(self, *_args, **_kwargs):
-        return (0, 1)
-
-    def publish(self, topic, payload=None, qos=0, retain=False):
-        self.published.append((topic, payload, qos, retain))
-        return SimpleNamespace(rc=0)
-
-    def retired(self) -> list[tuple[str, str, int, bool]]:
-        return [p for p in self.published if p[0] == "wand/retired"]
-
-
 def _bridge(retired: list[int]) -> MqttBridgeService:
     return MqttBridgeService(settings=Settings(mqtt_enabled=False), ws_hub=WebSocketHub(), retired_slots=lambda: retired)
 
 
+def test_enrolment_tells_the_lock_to_start_and_stop():
+    with _Harness() as client:
+        fake = client.app.state.mqtt_bridge._client
+        alice = _sign_in(client, "alice")
+        first = client.post("/api/enrolment", headers=alice).json()
+        assert fake.commands() == [f"ENROL {first['slot']}"]
+
+        assert client.delete("/api/enrolment", headers=alice).status_code == 200
+        assert fake.commands()[-1] == "ENROL STOP"
+        client.delete("/api/enrolment", headers=alice)  # nothing held, so nothing to stop
+        assert len(fake.commands()) == 2
+
+        second = client.post("/api/enrolment", headers=alice).json()
+        assert fake.commands()[-1] == f"ENROL {second['slot']}"
+        client.delete(f"/api/gesture-capture/{second['capture_token']}", headers=alice)
+        assert fake.commands()[-1] == "ENROL STOP"
+
+
+def test_an_enrolment_the_lock_cannot_hear_fails_and_frees_the_wand():
+    with _Harness() as client:
+        client.app.state.mqtt_bridge._client = None  # no broker
+        alice = _sign_in(client, "alice")
+        assert client.post("/api/enrolment", headers=alice).status_code == 503
+        assert client.get("/api/enrolment/details", headers=alice).json()["wand_busy_by_other"] is False
+
+        client.app.state.mqtt_bridge._client = FakeMqttClient()
+        assert client.post("/api/enrolment", headers=alice).status_code == 201
+
+
 def test_bridge_publishes_the_retired_list_retained_at_qos_1_on_connect():
-    fake = _FakeMqttClient()
+    fake = FakeMqttClient()
     _bridge([4, 9, 12])._on_connect(fake, None, None, "Success", None)
     assert fake.retired() == [("wand/retired", "4 9 12", 1, True)]
 
 
 def test_bridge_never_publishes_an_empty_retired_list():
-    fake = _FakeMqttClient()
+    fake = FakeMqttClient()
     bridge = _bridge([])
     bridge._on_connect(fake, None, None, "Success", None)
     bridge._client = fake
@@ -261,7 +274,7 @@ def test_bridge_never_publishes_an_empty_retired_list():
 
 def test_deleted_users_slots_are_retired_published_and_never_reused():
     with _Harness() as client:
-        fake = _FakeMqttClient()
+        fake = FakeMqttClient()
         client.app.state.mqtt_bridge._client = fake
         admin = _sign_in(client, "admin")  # the first account is the admin
         alice = _sign_in(client, "alice")
@@ -293,7 +306,7 @@ def test_deleted_users_slots_are_retired_published_and_never_reused():
 
 def test_enrolling_again_keeps_the_old_gesture_until_the_new_one_is_complete():
     with _Harness() as client:
-        fake = _FakeMqttClient()
+        fake = FakeMqttClient()
         client.app.state.mqtt_bridge._client = fake
         alice = _sign_in(client, "alice")
         old_slot = _enrol(client, alice, 10)
@@ -418,7 +431,7 @@ def test_a_match_on_a_retired_slot_names_no_user():
 
 def test_a_remote_open_ends_a_pending_match():
     with _Harness() as client:
-        client.app.state.mqtt_bridge._client = _FakeMqttClient()
+        client.app.state.mqtt_bridge._client = FakeMqttClient()
         admin = _sign_in(client, "admin")
         alice = _sign_in(client, "alice")
         slot = _enrol(client, alice, 10)
@@ -448,7 +461,7 @@ def test_enrolment_details_tracks_takes_refusals_wand_busy_and_lock_rebuild():
         assert all(t["status"] == "pending" for t in body["takes"])
         assert body["prerequisites"] == {
             "mqtt_enabled": False,
-            "mqtt_connected": False,
+            "mqtt_connected": True,
             "device_online": False,
             "device_auth_configured": True,
         }

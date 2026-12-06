@@ -154,11 +154,12 @@ static link_event_t take_event(take_rx_result_t result)
   return ev;
 }
 
-/* "FORGET <slot>": a plain non-negative int32, as ADR 0008's slots are. */
-static int parse_forget(const char *line, int32_t *slot)
+/* "<word> <slot>", such as "FORGET 12": the slot a plain non-negative int32, as ADR 0008's slots are. */
+static int parse_slot_line(const char *line, const char *word, int32_t *slot)
 {
-  const char *p = line + 7;
-  if (strncmp(line, "FORGET ", 7) != 0 || *p < '0' || *p > '9' || (*p == '0' && p[1] != '\0'))
+  size_t n = strlen(word);
+  const char *p = line + n + 1;
+  if (strncmp(line, word, n) != 0 || line[n] != ' ' || *p < '0' || *p > '9' || (*p == '0' && p[1] != '\0'))
   {
     return 0;
   }
@@ -212,9 +213,17 @@ static link_event_t parse_completed_line(uint32_t now_ms)
     {
       ev.cmd = LINK_CMD_REBUILD_FAIL;
     }
-    else if (parse_forget(line, &slot))
+    else if (strcmp(line, "ENROL STOP") == 0)
+    {
+      ev.cmd = LINK_CMD_ENROL_STOP;
+    }
+    else if (parse_slot_line(line, "FORGET", &slot))
     {
       ev = (link_event_t){LINK_CMD_FORGET, slot, 0, 0, 0};
+    }
+    else if (parse_slot_line(line, "ENROL", &slot))
+    {
+      ev = (link_event_t){LINK_CMD_ENROL, slot, 0, 0, 0};
     }
     else if (take_parse_answer(line, &slot, &take, &ok))
     {

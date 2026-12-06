@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "button.h"
+#include "enrol.h"
 #include "imu.h"
 #include "link.h"
 #include "rebuild.h"
@@ -75,6 +76,8 @@ static uint32_t model;                 // secret_model(), worked out once at boo
 static lock_state_t lock_state;
 static uint32_t lock_state_ms;         // when REBUILD was sent, a take last came, or the rebuild failed
 static rebuild_t rebuild;
+static enrol_t enrol;                  // ~37 KB: five whole tries are kept until they agree and are sent
+static uint32_t next_sample;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -123,6 +126,23 @@ static void finish_gesture(void)
   }
   else
     link_send_unlock_fail();
+}
+
+/* One hold while enrolling (enrol.h).
+ * shortcut: only the debug serial says what to do next; tell the dashboard once interface 4 has a line for it. */
+static void finish_try(void)
+{
+  static const char *const said[] = {
+      [ENROL_TAKEN] = "taken",
+      [ENROL_AGAIN] = "junk, too short or too long: do it again",
+      [ENROL_MISMATCHED] = "unlike the others: do it again",
+      [ENROL_COMMON_SHAPE] = "too close to a common shape: start again with another gesture",
+  };
+  enrol_hold_t result = enrol_hold(&enrol, recording, recorded);
+  if (result == ENROL_AGREED)
+    printf("ENROL all %d agree, sending them\r\n", SECRET_TRIES);
+  else
+    printf("ENROL %s, next try %d\r\n", said[result], enrol.next + 1);
 }
 
 static void remote_open(void)
@@ -208,7 +228,30 @@ static void handle_link(link_event_t ev)
     if (lock_state == LOCK_REBUILDING)
       rebuild_later("the ESP32 could not send the takes");
     break;
-  case LINK_CMD_TAKE_ANSWER:  // this board sends no takes yet: how an enrolment starts on it is still open (#62)
+  case LINK_CMD_ENROL:
+    // Either way the dashboard's reservation just runs out
+    if (lock_state != LOCK_READY)
+    {
+      printf("ENROL %ld not started: rebuilding\r\n", (long)ev.slot);
+      break;
+    }
+    // Refused before any take is sent: once the fifth is stored, the user's old slot is retired
+    if (store_load(stored) >= STORE_MAX_SLOTS)
+    {
+      printf("ENROL %ld not started: %d slots already held\r\n", (long)ev.slot, STORE_MAX_SLOTS);
+      break;
+    }
+    printf("ENROL %ld: make your secret gesture %d times\r\n", (long)ev.slot, SECRET_TRIES);
+    enrol_start(&enrol, ev.slot, HAL_GetTick());
+    next_sample = HAL_GetTick();  // sampling starts now for the lead-in, not at an old schedule
+    break;
+  case LINK_CMD_ENROL_STOP:
+    printf("ENROL STOP\r\n");
+    enrol_stop(&enrol);
+    break;
+  case LINK_CMD_TAKE_ANSWER:
+    enrol_answer(&enrol, ev.slot, ev.take, ev.ok);
+    break;
   case LINK_CMD_NONE:
     break;
   }
@@ -224,6 +267,10 @@ static void service_link(void)
     handle_link(link_feed_byte(byte, HAL_GetTick()));
   }
   handle_link(link_poll(HAL_GetTick()));
+
+  int enrolled = enrol_poll(&enrol, HAL_GetTick);
+  if (enrolled != 0)
+    printf(enrolled > 0 ? "ENROLLED slot %ld\r\n" : "ENROL FAILED, slot %ld\r\n", (long)enrol.slot);
 
   uint32_t quiet = HAL_GetTick() - lock_state_ms;
   if ((lock_state == LOCK_REBUILDING && quiet > REBUILD_SILENCE_MS) ||
@@ -260,7 +307,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  uint32_t next_sample;
   imu_sample_t s;
   int read_fails = 0;
   /* USER CODE END 1 */
@@ -317,7 +363,11 @@ int main(void)
       next_sample = HAL_GetTick();  // first sample now, not at the old schedule
       break;
     case BUTTON_GESTURE:
-      if (lock_state == LOCK_READY)
+      if (enrol.state == ENROL_RECORDING)
+        finish_try();
+      else if (enrol.state == ENROL_SENDING)
+        printf("SENDING TAKES, not read\r\n");  // the wand is reserved while someone enrols
+      else if (lock_state == LOCK_READY)
         finish_gesture();
       else
         printf("REBUILDING, not read\r\n");  // neither a match nor a failed attempt
@@ -334,15 +384,19 @@ int main(void)
     HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, unlocked ? GPIO_PIN_SET : GPIO_PIN_RESET);  // shows it without the relay
 
     // Signed difference keeps working when the tick counter wraps around
-    // While rebuilding, recording holds the take crossing the link: a hold isn't recorded
-    if (lock_state == LOCK_READY && button_held() && (int32_t)(HAL_GetTick() - next_sample) >= 0)
+    // While rebuilding, recording holds the take crossing the link: a hold isn't recorded.
+    // While enrolling, the samples between holds are kept too, for each take's lead-in.
+    if (lock_state == LOCK_READY && (button_held() || enrol.state == ENROL_RECORDING) &&
+        (int32_t)(HAL_GetTick() - next_sample) >= 0)
     {
       next_sample += SAMPLE_PERIOD_MS;
-      // Holds longer than the 6 s a secret gesture may take keep only their start
       if (imu_read(&s) == 0)
       {
-        if (recorded < SECRET_MAX_SAMPLES)
-          recording[recorded++] = s;
+        // A hold past 6 s keeps only its start but counts on, so enrolment can refuse it as ml/collect.py does
+        if (!button_held())
+          enrol_idle_sample(&enrol, &s);
+        else if (recorded++ < SECRET_MAX_SAMPLES)
+          recording[recorded - 1] = s;
         read_fails = 0;
       }
       else if (++read_fails >= MAX_READ_FAILS)

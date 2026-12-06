@@ -11,6 +11,8 @@
  *
  *   MQTT (wand/cmd) -> ESP32 -> STM32:
  *     OPEN             (remote unlock from web dashboard)
+ *     ENROL <slot>     (record a new secret gesture for that slot and send its five takes)
+ *     ENROL STOP       (the dashboard cancelled the enrolment)
  *
  *   MQTT (wand/retired, retained QoS 1) -> ESP32 -> STM32 (ADR 0012):
  *     FORGET <slot>    (one line per retired slot)
@@ -752,9 +754,12 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length)
 
   Serial.printf("[MQTT %s] %s\n", topic, msg);
 
-  if (strcmp(topic, MQTT_TOPIC_CMD) == 0 && strcmp(msg, "OPEN") == 0)
+  /* The STM32 checks ENROL <slot> strictly too; this only keeps junk off the wire */
+  if (strcmp(topic, MQTT_TOPIC_CMD) == 0 &&
+      (strcmp(msg, "OPEN") == 0 || strcmp(msg, "ENROL STOP") == 0 ||
+       (strncmp(msg, "ENROL ", 6) == 0 && isDigits(msg + 6))))
   {
-    emitDownwardCmdNow("OPEN");
+    emitDownwardCmdNow(msg);
   }
 }
 
