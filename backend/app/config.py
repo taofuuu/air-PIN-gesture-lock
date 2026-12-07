@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     session_expire_hours: int = 24
+    # Keep >= RELAY_OPEN_MS + RELAY_COOLDOWN_MS (firmware/stm32/Core/Inc/relay.h): remote unlock is refused until then.
     door_unlock_duration_seconds: float = 5.0
     enrolment_ttl_seconds: float = 300.0  # five recordings, with resends
     auto_create_tables: bool = True

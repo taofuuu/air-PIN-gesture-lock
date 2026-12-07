@@ -109,6 +109,7 @@ def test_both_user_and_admin_can_remote_unlock_and_publish_open(api_client, monk
         assert msg_event["event_type"] == "REMOTE_OPEN"
         assert msg_event["username"] == "alice"
 
+    app.state.lock_state.mark_locked()  # stands in for the relock timer, which the tests switch off
     res_admin = client.post("/api/lock/unlock", headers=admin_headers)
     assert res_admin.status_code == 200
     assert published_cmds == ["OPEN", "OPEN"]
@@ -139,6 +140,37 @@ def test_remote_unlock_returns_503_and_keeps_door_locked_when_broker_unreachable
     assert len(logs) == 1
     assert logs[0]["event_type"] == "REMOTE_OPEN"
     assert logs[0]["success"] is False
+
+
+def test_remote_unlock_is_refused_while_the_lock_is_open_or_cooling_down(api_client, monkeypatch):
+    client, _SessionMaker, app = api_client
+    _alice, headers, _token = _register_and_login(client, "alice", [0, 1], role="user")
+    published_cmds: list[str] = []
+    monkeypatch.setattr(app.state.mqtt_bridge, "publish_command", lambda cmd: published_cmds.append(cmd) or True)
+
+    assert client.post("/api/lock/unlock", headers=headers).status_code == 200
+
+    refused = client.post("/api/lock/unlock", headers=headers)
+    assert refused.status_code == 409
+    assert "already open" in refused.json()["detail"]
+    assert published_cmds == ["OPEN"]  # the second OPEN never reached the lock
+    assert len(client.get("/api/lock/logs", headers=headers).json()) == 1  # and left no log row
+
+    app.state.lock_state.mark_locked()  # the relock timer firing
+    assert client.post("/api/lock/unlock", headers=headers).status_code == 200
+    assert published_cmds == ["OPEN", "OPEN"]
+
+
+def test_a_wand_unlock_also_blocks_a_remote_unlock(api_client, monkeypatch):
+    client, _SessionMaker, app = api_client
+    _alice, headers, _token = _register_and_login(client, "alice", [0, 1], role="user")
+    published_cmds: list[str] = []
+    monkeypatch.setattr(app.state.mqtt_bridge, "publish_command", lambda cmd: published_cmds.append(cmd) or True)
+
+    app.state.mqtt_bridge.handle_incoming_message("wand/events", "UNLOCK OK")
+
+    assert client.post("/api/lock/unlock", headers=headers).status_code == 409
+    assert published_cmds == []
 
 
 def test_publish_command_refuses_while_mqtt_disconnected(api_client):
@@ -205,6 +237,7 @@ def test_logs_are_filtered_by_role(api_client, monkeypatch):
     _admin, admin_headers, _t3 = _register_and_login(client, "boss", [2], role="admin")
 
     assert client.post("/api/lock/unlock", headers=alice_headers).status_code == 200
+    app.state.lock_state.mark_locked()
     assert client.post("/api/lock/unlock", headers=bob_headers).status_code == 200
     app.state.mqtt_bridge.handle_incoming_message("wand/events", "UNLOCK OK")
 

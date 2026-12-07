@@ -131,6 +131,7 @@ def test_ws_events_scopes_unlock_events_by_role_while_sharing_device_status(api_
         assert admin_unlocks[0]["username"] == "bob"
 
         # Now Alice unlocks: Alice receives her own unlock_event
+        app.state.lock_state.mark_locked()  # the relock timer is off in tests
         assert client.post("/api/lock/unlock", headers=alice_headers).status_code == 200
         a_status = ws_alice.receive_json()
         a_event = ws_alice.receive_json()

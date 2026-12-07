@@ -96,7 +96,11 @@ export default function DashboardPage() {
       if (closedByEffect) return;
       ws = new WebSocket(getEventsWsUrl());
 
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        setWsConnected(true);
+        // A relock broadcast missed while disconnected would leave the unlock button disabled
+        api.getLockStatus().then(setLockStatus).catch(() => {});
+      };
 
       ws.onmessage = (event) => {
         try {
@@ -187,11 +191,14 @@ export default function DashboardPage() {
       }
     } catch (err) {
       showToast("error", err.message || "Remote unlock failed");
+      // 409: the lock is already open, so this page's status was stale
+      if (err.status === 409) api.getLockStatus().then(setLockStatus).catch(() => {});
     } finally {
       setUnlocking(false);
     }
   };
 
+  // The backend keeps "unlocked" through the lock's pulse and cooldown, so it also gates the unlock button
   const isUnlocked = lockStatus.door_state === "unlocked";
 
   return (
@@ -335,7 +342,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={handleRemoteUnlock}
-              disabled={unlocking}
+              disabled={unlocking || isUnlocked}
               className="btn-primary flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm cursor-pointer"
             >
               {unlocking ? (
@@ -343,7 +350,7 @@ export default function DashboardPage() {
               ) : (
                 <LockOpen className="h-4 w-4" />
               )}
-              {unlocking ? "Sending OPEN..." : "Remote Unlock"}
+              {unlocking ? "Sending OPEN..." : isUnlocked ? "Lock open, please wait" : "Remote Unlock"}
             </button>
 
             {!lockStatus.device_online && (

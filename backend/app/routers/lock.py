@@ -47,6 +47,14 @@ async def remote_unlock(
     tracker: LockStateTracker = request.app.state.lock_state
     ws_hub: WebSocketHub = request.app.state.ws_hub
 
+    # The lock ignores an OPEN while its pulse or cooldown runs; "unlocked" spans both (config.py).
+    # No await between this check and mark_unlocked() below, so two quick requests cannot both pass.
+    if tracker.snapshot()["door_state"] == "unlocked":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The lock is already open or cooling down; try again once it has relocked",
+        )
+
     published = mqtt_bridge.publish_command("OPEN")
 
     log_entry = UnlockLog(
