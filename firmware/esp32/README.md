@@ -59,6 +59,7 @@ This sketch connects the **STM32 Nucleo-F411RE** to the FastAPI backend and Reac
    - `UNLOCK OK` / `UNLOCK FAIL` → logs a hardware unlock event to PostgreSQL and updates the live dashboard table.
    - `MATCH 2` then `UNLOCK OK` → the same row, credited to whoever enrolled slot 2.
    - `NO MATCH` → logs a failed attempt. `UNSURE` is forwarded but never logged.
+   - `TRY <slot> TAKEN 1` (with that slot's enrolment open on the dashboard) → Take 1 shows as recorded on the lock. The other words are `AGAIN`, `REDO`, `COMMON`, `AGREED` and `FAILED`, each followed by a try number 1-5. Never logged.
 4. Click **Remote Unlock** on the React dashboard → Serial Monitor prints `[CMD -> STM32] OPEN` and ESP32 emits `OPEN\n` on `GPIO 17`.
 5. Delete an enrolled user in the dashboard → `wand/retired` publishes the retired slot list and ESP32 emits `FORGET <slot>\n` for each slot.
 

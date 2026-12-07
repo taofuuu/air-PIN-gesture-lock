@@ -50,12 +50,23 @@ def create_app(
 
     lock_state.set_on_state_change(_on_auto_relock)
 
+    async def _note_enrolment_try(event: dict[str, Any]) -> None:
+        owner_user_id = await capture_manager.record_try_feedback(event["slot"], event["result"], event["try"])
+        if owner_user_id is not None:  # only the user enrolling hears it (WebSocketHub._can_receive)
+            await ws_hub.broadcast({**event, "user_id": str(owner_user_id)})
+
     def _handle_hardware_event(event: dict[str, Any]) -> None:
         event_kind = event.get("type")
         if event_kind == "device_status":
             state = lock_state.set_device_online(bool(event.get("device_online")))
             event["door_state"] = state["door_state"]
             event["last_updated"] = state["last_updated"].isoformat()
+            return
+
+        if event_kind == "enrolment_try":  # the paho thread: hand it to the event loop
+            loop = loop_holder["loop"]
+            if loop is not None and loop.is_running():
+                asyncio.run_coroutine_threadsafe(_note_enrolment_try(event), loop)
             return
 
         def _record_synced(slots: list[int], source_label: str) -> None:

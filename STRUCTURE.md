@@ -134,6 +134,7 @@ weights is not a new model: retrain, or erase the sector.
 STM32 -> ESP32:  MATCH <slot>    NO MATCH     UNSURE
                  UNLOCK OK       UNLOCK FAIL
                  REBUILD         (send me every enrolled user's takes)
+                 TRY <slot> TAKEN|AGAIN|REDO|COMMON|AGREED|FAILED <1-5>    (how an enrolment went)
 ESP32 -> STM32:  OPEN            (remote unlock from the dashboard)
                  FORGET <slot>   (that slot's user was deleted)
                  REBUILD DONE    (every take was sent and answered REC OK)
@@ -226,7 +227,8 @@ the dashboard opens an enrolment, the backend publishes `ENROL <slot>` on `wand/
 passes it on; if the publish fails, the enrolment is refused and the wand released. The STM32 then
 takes each hold as one try, the way the GestureTest bench enrols: a junk try, or one outside
 `ml/collect.py`'s 0.3-6 s, is done again, a try unlike the others is done again, and a gesture too
-close to a common shape starts over, all told only on the debug serial. Each try keeps up to five
+close to a common shape starts over, all told on the debug serial and, as `TRY` lines, to the
+dashboard (below). Each try keeps up to five
 lead-in rows from just before its press, as `ml/collect.py` does. Only once the five agree does it
 send them, as takes 1-5 under that slot, so the database only ever holds takes the lock enrolled
 from; it stores the gesture once the fifth is answered `REC OK`. When the dashboard releases an
@@ -236,6 +238,27 @@ the backend's 300 s reservation so the takes can cross before it lapses, since a
 out sends nothing. An `ENROL` is ignored while the lock is rebuilding or already holds
 `STORE_MAX_SLOTS` gestures, because a user's old slot is retired as soon as the fifth take is stored;
 the same `ENROL` delivered twice changes nothing.
+
+**Enrolment progress.** Nothing is uploaded until the five tries agree, so the dashboard would hear
+nothing until then. After each hold the STM32 sends `TRY <slot> <word> <n>`, with `n` the try the word is
+about, 1-5:
+
+| Line | Means |
+|------|-------|
+| `TRY <slot> TAKEN n` | try `n` was kept (1-4; the fifth is judged at once, so it gets one of the lines below) |
+| `TRY <slot> AGAIN n` | that hold was junk, too short or too long: do try `n` again |
+| `TRY <slot> REDO n` | all five were held and try `n` is unlike the others: do it again |
+| `TRY <slot> COMMON 1` | too close to a common shape: start over from try 1 |
+| `TRY <slot> AGREED 5` | the five agree and are about to be sent as takes |
+| `TRY <slot> FAILED 5` | the enrolment ended with nothing stored: a take refused for good, 240 s of silence, or a flash failure |
+
+It goes out before the first `REC` of the takes, so it never lands inside one. The ESP32 forwards it on
+`wand/events` after checking its shape, like any other line. The backend ignores one whose slot is not the
+enrolment holding the wand (a replayed or late line), keeps the five tries' states on that enrolment,
+and sends `enrolment_try` over the WebSocket to the enrolling user alone, never to an admin or anyone
+else. `GET /api/enrolment/details` carries them as `tries` and `try_result`, apart from `takes`, which
+still means what the database holds. A try line is advisory: like any `wand/events` line it can be lost,
+and the uploads remain the record of what was enrolled. It is never logged.
 
 USART2 is the ST-LINK USB serial and stays free for `ml/collect.py` and debug prints, so the
 ESP32 uses another UART. Both boards are 3.3 V logic; connect TX to RX, RX to TX and GND.

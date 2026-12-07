@@ -207,7 +207,11 @@ export default function EnrolmentPage() {
                   }
                 : prev
             );
-          } else if (msg.type === "enrolment_take" || msg.type === "lock_rebuilt") {
+          } else if (
+            msg.type === "enrolment_take" ||
+            msg.type === "enrolment_try" ||
+            msg.type === "lock_rebuilt"
+          ) {
             fetchDetails({ silent: true });
           }
         } catch {
@@ -375,12 +379,23 @@ export default function EnrolmentPage() {
   const takesRequired = details?.takes_required || 5;
   const recordingsStored = details?.recordings_stored || 0;
   const allTakesStored = isEnrolling && recordingsStored >= takesRequired;
-  const progressPct = Math.round((recordingsStored / takesRequired) * 100);
+
+  // The lock reports each hold as it happens (interface 4, TRY lines), before any take is uploaded:
+  // "pending" | "recorded" | "again" (no use) | "unlike" (unlike the others). A lock that sends none leaves all pending.
+  const tries = details?.tries || [];
+  const tryState = (take) => tries[take - 1] || "pending";
+  const triesRecorded = Math.max(recordingsStored, tries.filter((s) => s === "recorded").length);
+  const progressPct = Math.round((triesRecorded / takesRequired) * 100);
 
   // Determine the next take to guide the user through (prioritise repeating any refused take)
   const refusedTake = takes.find((t) => t.status === "refused") || null;
-  const nextPendingTake = takes.find((t) => t.status === "pending") || null;
+  const nextPendingTake =
+    takes.find((t) => t.status === "pending" && tryState(t.take) !== "recorded") || null;
   const activeTake = refusedTake || nextPendingTake;
+  const activeTryState = activeTake ? tryState(activeTake.take) : "pending";
+  const repeatTry = !refusedTake && (activeTryState === "again" || activeTryState === "unlike");
+  const needsRepeat = Boolean(refusedTake) || repeatTry;
+  const tryResult = details?.try_result || null;
 
   const canStart =
     !loading &&
@@ -716,7 +731,7 @@ export default function EnrolmentPage() {
                   </h2>
                 </div>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Progress: <span className="font-semibold">{recordingsStored} of {takesRequired}</span> takes stored
+                  Progress: <span className="font-semibold">{triesRecorded} of {takesRequired}</span> takes recorded
                 </p>
               </div>
 
@@ -790,8 +805,8 @@ export default function EnrolmentPage() {
                 />
               </div>
               <div className="flex justify-between text-[11px]" style={{ color: "var(--text-subtle)" }}>
+                <span>{triesRecorded} recorded on the lock</span>
                 <span>{recordingsStored} stored</span>
-                <span>{takesRequired - recordingsStored} remaining</span>
               </div>
             </div>
 
@@ -811,6 +826,86 @@ export default function EnrolmentPage() {
                     Take {refusedTake.take} was refused — please repeat Take {refusedTake.take}
                   </p>
                   <p>{describeRefusalReason(refusedTake.reason)}</p>
+                </div>
+              </div>
+            )}
+
+            {/* The lock could not use a hold, or one take is unlike the others (reported before any upload) */}
+            {repeatTry && (
+              <div
+                className="flex items-start gap-3 rounded-xl px-4 py-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--danger-soft)",
+                  color: "var(--danger)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                }}
+              >
+                <RotateCcw className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    {activeTryState === "unlike"
+                      ? `Take ${activeTake.take} was unlike the others — please repeat Take ${activeTake.take}`
+                      : `Take ${activeTake.take} could not be used — please repeat Take ${activeTake.take}`}
+                  </p>
+                  <p>
+                    {activeTryState === "unlike"
+                      ? "Draw the gesture the same way as your other takes."
+                      : "The hold was too short, too long or unreadable. Keep the button down for the whole gesture."}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* The gesture is too close to a common shape: start over */}
+            {tryResult === "common" && !refusedTake && (
+              <div
+                className="flex items-start gap-3 rounded-xl px-4 py-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--danger-soft)",
+                  color: "var(--danger)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                }}
+              >
+                <RotateCcw className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">That gesture is too close to a common shape</p>
+                  <p>Start again from Take 1 with a different gesture.</p>
+                </div>
+              </div>
+            )}
+
+            {/* The lock gave up: a take was refused for good, it ran out of time, or flash failed */}
+            {tryResult === "failed" && (
+              <div
+                className="flex items-start gap-3 rounded-xl px-4 py-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--danger-soft)",
+                  color: "var(--danger)",
+                  border: "1px solid rgba(239, 68, 68, 0.4)",
+                }}
+              >
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-semibold">The lock could not finish this enrolment</p>
+                  <p>Nothing was stored for it. Cancel, then start a new enrolment.</p>
+                </div>
+              </div>
+            )}
+
+            {/* The five agree on the lock; the takes are now crossing to the database */}
+            {tryResult === "agreed" && !allTakesStored && !refusedTake && (
+              <div
+                className="flex items-start gap-3 rounded-xl px-4 py-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent)",
+                  border: "1px solid var(--accent)",
+                }}
+              >
+                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+                <div className="space-y-1">
+                  <p className="font-semibold">All {takesRequired} takes agree</p>
+                  <p>The lock is sending them to the database now.</p>
                 </div>
               </div>
             )}
@@ -845,22 +940,22 @@ export default function EnrolmentPage() {
                 className="rounded-xl p-4"
                 style={{
                   backgroundColor: "var(--surface-2)",
-                  border: `1px solid ${refusedTake ? "rgba(239, 68, 68, 0.35)" : "var(--border-strong)"}`,
+                  border: `1px solid ${needsRepeat ? "rgba(239, 68, 68, 0.35)" : "var(--border-strong)"}`,
                 }}
               >
                 <div className="flex items-start gap-3">
                   <span
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-bold"
                     style={{
-                      backgroundColor: refusedTake ? "var(--danger-soft)" : "var(--accent-soft)",
-                      color: refusedTake ? "var(--danger)" : "var(--accent)",
+                      backgroundColor: needsRepeat ? "var(--danger-soft)" : "var(--accent-soft)",
+                      color: needsRepeat ? "var(--danger)" : "var(--accent)",
                     }}
                   >
                     {activeTake.take}
                   </span>
                   <div className="space-y-1">
                     <p className="text-sm font-semibold">
-                      {refusedTake
+                      {needsRepeat
                         ? `Repeat Take ${activeTake.take} of ${takesRequired}`
                         : `Perform Take ${activeTake.take} of ${takesRequired}`}
                     </p>
@@ -878,6 +973,9 @@ export default function EnrolmentPage() {
               {takes.map((t) => {
                 const isAccepted = t.status === "accepted";
                 const isRefused = t.status === "refused";
+                const tryNow = isAccepted || isRefused ? "pending" : tryState(t.take);
+                const isRecorded = tryNow === "recorded"; // on the lock, not yet uploaded
+                const isRetry = isRefused || tryNow === "again" || tryNow === "unlike";
                 const isNext = activeTake && activeTake.take === t.take && !isAccepted;
 
                 let borderColor = "var(--border)";
@@ -885,9 +983,11 @@ export default function EnrolmentPage() {
                 if (isAccepted) {
                   borderColor = "rgba(34, 197, 94, 0.4)";
                   bgColor = "var(--success-soft)";
-                } else if (isRefused) {
+                } else if (isRetry) {
                   borderColor = "rgba(239, 68, 68, 0.45)";
                   bgColor = "var(--danger-soft)";
+                } else if (isRecorded) {
+                  borderColor = "rgba(34, 197, 94, 0.25)";
                 } else if (isNext) {
                   borderColor = "var(--accent)";
                   bgColor = "var(--accent-soft)";
@@ -906,8 +1006,10 @@ export default function EnrolmentPage() {
                       <span className="font-mono text-xs font-semibold">Take {t.take}</span>
                       {isAccepted ? (
                         <CheckCircle2 className="h-4 w-4" style={{ color: "var(--success)" }} />
-                      ) : isRefused ? (
+                      ) : isRetry ? (
                         <XCircle className="h-4 w-4" style={{ color: "var(--danger)" }} />
+                      ) : isRecorded ? (
+                        <CheckCircle2 className="h-4 w-4" style={{ color: "var(--success)" }} />
                       ) : isNext ? (
                         <Loader2 className="h-4 w-4 animate-spin" style={{ color: "var(--accent)" }} />
                       ) : (
@@ -918,8 +1020,16 @@ export default function EnrolmentPage() {
                     <div className="mt-2.5 text-xs font-medium">
                       {isAccepted ? (
                         <span style={{ color: "var(--success)" }}>Stored</span>
-                      ) : isRefused ? (
-                        <span style={{ color: "var(--danger)" }}>Refused · Repeat</span>
+                      ) : isRetry ? (
+                        <span style={{ color: "var(--danger)" }}>
+                          {isRefused
+                            ? "Refused · Repeat"
+                            : tryNow === "unlike"
+                              ? "Unlike the others · Repeat"
+                              : "Not usable · Repeat"}
+                        </span>
+                      ) : isRecorded ? (
+                        <span style={{ color: "var(--success)" }}>Recorded</span>
                       ) : isNext ? (
                         <span style={{ color: "var(--accent)" }}>Waiting for wand</span>
                       ) : (
@@ -930,9 +1040,11 @@ export default function EnrolmentPage() {
                     <div className="mt-1 font-mono text-[11px]" style={{ color: "var(--text-muted)" }}>
                       {isAccepted && t.duration_seconds != null
                         ? `${t.duration_seconds.toFixed(2)} s`
-                        : isRefused
+                        : isRetry
                           ? "Needs retry"
-                          : "—"}
+                          : isRecorded
+                            ? "On the lock"
+                            : "—"}
                     </div>
                   </div>
                 );

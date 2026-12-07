@@ -6,6 +6,8 @@ import time
 from typing import Any, Callable
 import uuid
 
+from app.services.enrolment import RECORDINGS_PER_ENROLMENT
+
 
 class WandBusyError(Exception):
     """Raised when a second wand reservation is requested while one is already live."""
@@ -20,6 +22,9 @@ class ActiveCapture:
     expires_at: datetime
     enrolment_slot: int | None = None  # set while this reservation is an enrolment (ADR 0009)
     take_feedback: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # What the lock says of each hold before any take is uploaded: pending, recorded, again or unlike
+    tries: list[str] = field(default_factory=lambda: ["pending"] * RECORDINGS_PER_ENROLMENT)
+    try_result: str | None = None  # the last TRY word, such as "common" or "agreed"
 
 
 class GestureCaptureManager:
@@ -88,7 +93,33 @@ class GestureCaptureManager:
                 "enrolment_slot": self._active.enrolment_slot,
                 "expires_at": self._active.expires_at,
                 "take_feedback": {k: dict(v) for k, v in self._active.take_feedback.items()},
+                "tries": list(self._active.tries),
+                "try_result": self._active.try_result,
             }
+
+    async def record_try_feedback(self, slot: int, result: str, n: int) -> uuid.UUID | None:
+        """Apply one TRY line (interface 4) to the active enrolment and return its owning user_id.
+
+        n is 1-5. A line for another slot, or when nothing is enrolling, is stale and ignored."""
+        async with self._lock:
+            active = self._active
+            if self._is_expired(active) or active is None or active.enrolment_slot != slot:
+                return None
+            if result == "taken":
+                active.tries[n - 1] = "recorded"
+            elif result == "again":
+                active.tries[n - 1] = "again"
+            elif result == "redo":  # all five were held; this one is unlike the rest
+                active.tries[:] = ["recorded"] * RECORDINGS_PER_ENROLMENT
+                active.tries[n - 1] = "unlike"
+            elif result == "common":
+                active.tries[:] = ["pending"] * RECORDINGS_PER_ENROLMENT
+            elif result == "agreed":
+                active.tries[:] = ["recorded"] * RECORDINGS_PER_ENROLMENT
+            elif result != "failed":  # failed leaves the tries as they were
+                return None
+            active.try_result = result
+            return active.owner_user_id
 
     async def record_take_feedback(
         self,

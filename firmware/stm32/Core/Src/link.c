@@ -89,6 +89,24 @@ void link_send_rebuild(void)
   send_line("REBUILD\n");
 }
 
+void link_send_try(int32_t slot, link_try_t result, int n)
+{
+  static const char *const words[] = {
+      [LINK_TRY_TAKEN] = "TAKEN",
+      [LINK_TRY_AGAIN] = "AGAIN",
+      [LINK_TRY_REDO] = "REDO",
+      [LINK_TRY_COMMON] = "COMMON",
+      [LINK_TRY_AGREED] = "AGREED",
+      [LINK_TRY_FAILED] = "FAILED",
+  };
+  char buf[LINK_TX_BUF_SIZE];
+  int len = snprintf(buf, sizeof(buf), "TRY %ld %s %d\n", (long)slot, words[result], n);
+  if (len > 0 && (size_t)len < sizeof(buf) && g_tx_fn != NULL)
+  {
+    g_tx_fn((const uint8_t *)buf, (size_t)len);
+  }
+}
+
 void link_send_rec_answer(int32_t slot, int take, int ok)
 {
   char buf[LINK_TX_BUF_SIZE];

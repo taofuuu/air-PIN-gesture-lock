@@ -9,7 +9,7 @@ from app.config import Settings
 from app.database import Base, create_db_engine, get_db, init_db
 from app.main import create_app
 from app.models import EnrolmentRecording
-from app.services.mqtt_bridge import MqttBridgeService
+from app.services.mqtt_bridge import MqttBridgeService, parse_wand_event
 from app.services.ws_hub import WebSocketHub
 from tests.helpers import FakeMqttClient
 
@@ -582,6 +582,92 @@ def test_enrolment_take_ws_events_are_private_to_enrolling_user_and_never_contai
                 assert admin_msg["type"] == "lock_rebuilt"
                 assert alice_rebuilt["type"] == "lock_rebuilt"
                 assert sample not in str(admin_msg)
+
+
+def test_try_lines_are_parsed_strictly():
+    event = parse_wand_event("TRY 7 REDO 3")
+    assert (event["type"], event["slot"], event["result"], event["try"]) == ("enrolment_try", 7, "redo", 3)
+    assert parse_wand_event("TRY 2147483647 AGREED 5")["slot"] == 2147483647
+    assert parse_wand_event("TRY 7 FAILED 5")["result"] == "failed"
+    for bad in (
+        "TRY 7 TAKEN 0",
+        "TRY 7 TAKEN 6",
+        "TRY 7 TAKEN",
+        "TRY 7 TAKEN 2 3",
+        "TRY x TAKEN 2",
+        "TRY -1 TAKEN 2",
+        "TRY ٣ TAKEN 2",  # an Arabic-Indic digit
+        "TRY 7 SKIPPED 2",
+        "TRY 7 taken 2",
+    ):
+        assert parse_wand_event(bad) is None, bad
+
+
+def test_enrolment_details_follow_the_locks_try_lines():
+    with _Harness() as client:
+        alice = _sign_in(client, "alice")
+
+        def details():
+            return client.get("/api/enrolment/details", headers=alice).json()
+
+        assert details()["tries"] == [] and details()["try_result"] is None  # not enrolling
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+        assert details()["tries"] == ["pending"] * 5
+
+        _wand(client, f"TRY {slot} TAKEN 1", f"TRY {slot} TAKEN 2", f"TRY {slot} AGAIN 3")
+        assert details()["tries"] == ["recorded", "recorded", "again", "pending", "pending"]
+        assert details()["try_result"] == "again"
+
+        _wand(client, f"TRY {slot} TAKEN 3", f"TRY {slot} TAKEN 4", f"TRY {slot} REDO 2")
+        assert details()["tries"] == ["recorded", "unlike", "recorded", "recorded", "recorded"]
+        assert details()["try_result"] == "redo"
+
+        _wand(client, f"TRY {slot} AGAIN 2")  # the redone try was no use either: the others stay recorded
+        assert details()["tries"] == ["recorded", "again", "recorded", "recorded", "recorded"]
+
+        _wand(client, f"TRY {slot} AGREED 5")
+        assert details()["tries"] == ["recorded"] * 5 and details()["try_result"] == "agreed"
+
+        _wand(client, f"TRY {slot} FAILED 5")  # the takes never got across: the dashboard must stop waiting
+        assert details()["tries"] == ["recorded"] * 5 and details()["try_result"] == "failed"
+
+        _wand(client, f"TRY {slot} COMMON 1")
+        assert details()["tries"] == ["pending"] * 5 and details()["try_result"] == "common"
+
+        # Nothing was uploaded, so no take is stored or refused on account of a try
+        assert details()["recordings_stored"] == 0
+        assert {t["status"] for t in details()["takes"]} == {"pending"}
+
+        _wand(client, f"TRY {slot + 1} TAKEN 1")  # a stale line for another slot is ignored
+        assert details()["tries"] == ["pending"] * 5
+
+        client.delete("/api/enrolment", headers=alice)
+        _wand(client, f"TRY {slot} TAKEN 1")  # nothing is enrolling now
+        assert details()["tries"] == []
+
+
+def test_enrolment_try_ws_events_are_private_to_enrolling_user():
+    with _Harness() as client:
+        admin = _sign_in(client, "admin")  # the first account is the admin; alice and bob are plain users
+        alice = _sign_in(client, "alice")
+        bob = _sign_in(client, "bob")
+        tokens = {name: h["Authorization"].split()[1] for name, h in (("admin", admin), ("alice", alice), ("bob", bob))}
+        slot = client.post("/api/enrolment", headers=alice).json()["slot"]
+
+        with client.websocket_connect(f"/ws/events?token={tokens['alice']}") as ws_alice:
+            with client.websocket_connect(f"/ws/events?token={tokens['admin']}") as ws_admin:
+                with client.websocket_connect(f"/ws/events?token={tokens['bob']}") as ws_bob:
+                    _wand(client, f"TRY {slot} TAKEN 1")
+                    # device_status goes to everyone, after the try, so a first message of device_status
+                    # shows that neither the admin nor bob was sent the try
+                    client.app.state.mqtt_bridge.handle_incoming_message("wand/status", "online")
+
+                    msg = ws_alice.receive_json()
+                    assert msg["type"] == "enrolment_try"
+                    assert (msg["slot"], msg["result"], msg["try"]) == (slot, "taken", 1)
+                    assert ws_alice.receive_json()["type"] == "device_status"
+                    assert ws_admin.receive_json()["type"] == "device_status"
+                    assert ws_bob.receive_json()["type"] == "device_status"
 
 
 def test_match_event_marks_enrolled_slot_as_synced_to_lock():

@@ -63,6 +63,9 @@ class EnrolmentDetailsResponse(BaseModel):
     takes_required: int = RECORDINGS_PER_ENROLMENT
     recordings_stored: int
     takes: list[EnrolmentTakeStatus]
+    # What the lock says of each hold before the takes are uploaded (interface 4, TRY lines); empty unless enrolling
+    tries: list[Literal["pending", "recorded", "again", "unlike"]] = []
+    try_result: Literal["taken", "again", "redo", "common", "agreed", "failed"] | None = None
     prerequisites: EnrolmentPrerequisites
 
 
@@ -135,6 +138,8 @@ async def get_enrolment_details(
     expires_at: datetime | None = None
     stored_takes: dict[int, dict] = {}
     feedback_by_take: dict[int, dict] = {}
+    tries: list[str] = []
+    try_result: str | None = None
 
     if active is not None and active["owner_user_id"] == session.user_id and active["enrolment_slot"] is not None:
         open_enrolment = db.get(Enrolment, active["enrolment_slot"])
@@ -144,6 +149,8 @@ async def get_enrolment_details(
             expires_at = active["expires_at"]
             stored_takes = takes_metadata_in(db, enrolment_slot)
             feedback_by_take = active["take_feedback"]
+            tries = active["tries"]
+            try_result = active["try_result"]
 
     wand_busy_by_other = active is not None and not enrolling
 
@@ -195,6 +202,8 @@ async def get_enrolment_details(
         takes_required=RECORDINGS_PER_ENROLMENT,
         recordings_stored=len(stored_takes),
         takes=takes,
+        tries=tries,
+        try_result=try_result,
         prerequisites=prerequisites,
     )
 

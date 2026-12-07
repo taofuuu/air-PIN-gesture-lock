@@ -15,6 +15,16 @@ logger = logging.getLogger(__name__)
 # ADR 0010's replay window: a delayed UNLOCK can still be this far behind the MATCH it follows.
 MATCH_PAIRING_SECONDS = 5.0
 
+# How the lock says an enrolment hold went (interface 4: TRY <slot> <word> <1-5>)
+TRY_WORDS = {
+    "TAKEN": "taken",
+    "AGAIN": "again",
+    "REDO": "redo",
+    "COMMON": "common",
+    "AGREED": "agreed",
+    "FAILED": "failed",  # the enrolment ended with nothing stored
+}
+
 
 def parse_wand_event(payload: str) -> dict[str, Any] | None:
     """Parse one line from STM32/ESP32 per STRUCTURE.md interface 4.
@@ -23,6 +33,7 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
       - UNLOCK OK
       - UNLOCK FAIL
       - MATCH <slot>, NO MATCH, UNSURE   (secret gestures, ADR 0008)
+      - TRY <slot> TAKEN|AGAIN|REDO|COMMON|AGREED|FAILED <1-5>   (how an enrolment went)
     """
     text = payload.strip()
     if not text:
@@ -30,6 +41,22 @@ def parse_wand_event(payload: str) -> dict[str, Any] | None:
 
     now_iso = datetime.now(timezone.utc).isoformat()
     parts = text.split()
+
+    if (
+        len(parts) == 4
+        and parts[0] == "TRY"
+        and parts[1].isascii()
+        and parts[1].isdigit()
+        and parts[2] in TRY_WORDS
+        and parts[3] in ("1", "2", "3", "4", "5")
+    ):
+        return {
+            "type": "enrolment_try",
+            "slot": int(parts[1]),
+            "result": TRY_WORDS[parts[2]],
+            "try": int(parts[3]),
+            "timestamp": now_iso,
+        }
 
     if len(parts) == 2 and parts[0] == "MATCH" and parts[1].isascii() and parts[1].isdigit():
         return {"type": "match", "slot": int(parts[1]), "timestamp": now_iso}
@@ -191,8 +218,9 @@ class MqttBridgeService:
                 logger.warning("Error in MQTT event callback: %s", exc)
 
         if self._loop is not None and self._loop.is_running():
-            # match, unsure and rebuild_done are internal signals; lock_rebuilt is broadcast separately
-            if event.get("type") not in ("match", "unsure", "rebuild_done"):
+            # match, unsure and rebuild_done are internal signals; lock_rebuilt is broadcast separately, and
+            # enrolment_try only goes to the user enrolling (create_app)
+            if event.get("type") not in ("match", "unsure", "rebuild_done", "enrolment_try"):
                 asyncio.run_coroutine_threadsafe(self._ws_hub.broadcast(event), self._loop)
         return event
 

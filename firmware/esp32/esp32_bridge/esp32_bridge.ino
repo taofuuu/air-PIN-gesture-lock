@@ -8,6 +8,7 @@
  *     UNSURE           (unreadable gesture, not an attempt)
  *     UNLOCK OK
  *     UNLOCK FAIL
+ *     TRY <slot> <TAKEN|AGAIN|REDO|COMMON|AGREED|FAILED> <1-5>   (how an enrolment went)
  *
  *   MQTT (wand/cmd) -> ESP32 -> STM32:
  *     OPEN             (remote unlock from web dashboard)
@@ -107,6 +108,36 @@ static bool isDigits(const char *p)
   return true;
 }
 
+/* "TRY <slot> <TAKEN|AGAIN|REDO|COMMON|AGREED|FAILED> <1-5>": how an enrolment went, for the dashboard */
+static bool isTryLine(const char *line)
+{
+  static const char *const words[] = {"TAKEN", "AGAIN", "REDO", "COMMON", "AGREED", "FAILED"};
+  if (strncmp(line, "TRY ", 4) != 0)
+  {
+    return false;
+  }
+  const char *p = line + 4;
+  const char *slotEnd = p;
+  while (*slotEnd >= '0' && *slotEnd <= '9')
+  {
+    slotEnd++;
+  }
+  if (slotEnd == p || *slotEnd != ' ')
+  {
+    return false;
+  }
+  p = slotEnd + 1;
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+  {
+    size_t len = strlen(words[i]);
+    if (strncmp(p, words[i], len) == 0 && p[len] == ' ')
+    {
+      return p[len + 1] >= '1' && p[len + 1] <= '5' && p[len + 2] == '\0';
+    }
+  }
+  return false;
+}
+
 static bool isValidProtocolLine(const char *line)
 {
   if (strcmp(line, "UNLOCK OK") == 0 || strcmp(line, "UNLOCK FAIL") == 0 ||
@@ -121,7 +152,7 @@ static bool isValidProtocolLine(const char *line)
     return isDigits(line + 6);
   }
 
-  return false;
+  return isTryLine(line);
 }
 
 /* ---- Downward command delivery (OPEN & FORGET <slot>) ---- */
@@ -861,6 +892,9 @@ void setup()
   delay(500);
   Serial.println("\n=== Air PIN Gesture Lock — ESP32-S3 Bridge ===");
 
+  /* The default 256 bytes is 22 ms at 115200: a slow MQTT publish of TRY ... AGREED right before take 1
+   * would overrun it (it must be set before begin) */
+  STM32Serial.setRxBufferSize(1024);
   STM32Serial.begin(STM32_UART_BAUD, SERIAL_8N1, STM32_UART_RX_PIN, STM32_UART_TX_PIN);
   Serial.printf("[UART] STM32 link ready on TX=%d, RX=%d @ %d baud\n",
                 STM32_UART_TX_PIN, STM32_UART_RX_PIN, STM32_UART_BAUD);

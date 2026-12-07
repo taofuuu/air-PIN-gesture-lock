@@ -7,7 +7,8 @@
  *                    UNLOCK OK
  *                    UNLOCK FAIL
  *                    REBUILD         (send me every enrolled user's takes, ADR 0005)
- *   ESP32 -> STM32:  OPEN            (remote unlock command from the dashboard)
+ *                    TRY <slot> <TAKEN|AGAIN|REDO|COMMON|AGREED|FAILED> <1-5>   (how an enrolment went, enrol.h)
+ *   ESP32 -> STM32:  OPEN           (remote unlock command from the dashboard)
  *                    FORGET <slot>   (that slot's user was deleted, ADR 0012)
  *                    REBUILD DONE    (every take has been sent and answered REC OK)
  *                    REBUILD FAIL    (the download or a take failed; nothing more is coming)
@@ -66,6 +67,24 @@ void link_send_unlock_ok(void);
 void link_send_unlock_fail(void);
 void link_send_rebuild(void);
 void link_send_rec_answer(int32_t slot, int take, int ok);
+
+/* How a hold went while enrolling, for the dashboard, which otherwise hears nothing until all five agree.
+ * n is the try the word is about, 1-5:
+ *   TAKEN n   try n was kept            AGAIN n   that hold was no use: do try n again
+ *   REDO n    try n is unlike the others: do it again
+ *   COMMON n  too close to a common shape: start over from try n (1)
+ *   AGREED n  the five agree and are being sent (n is the last, 5)
+ *   FAILED n  the enrolment ended with nothing stored: a take refused for good, 240 s of silence or a flash
+ *             failure (n is 5, as for AGREED) */
+typedef enum {
+  LINK_TRY_TAKEN,
+  LINK_TRY_AGAIN,
+  LINK_TRY_REDO,
+  LINK_TRY_COMMON,
+  LINK_TRY_AGREED,
+  LINK_TRY_FAILED,
+} link_try_t;
+void link_send_try(int32_t slot, link_try_t result, int n);
 
 /* Sends one take: the lead-in rows (btn 0), the gesture rows (btn 1), then END with their CRC. */
 void link_send_take(int32_t slot, int take, const imu_sample_t *lead_in, size_t n_lead,

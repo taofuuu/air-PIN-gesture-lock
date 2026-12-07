@@ -128,8 +128,8 @@ static void finish_gesture(void)
     link_send_unlock_fail();
 }
 
-/* One hold while enrolling (enrol.h).
- * shortcut: only the debug serial says what to do next; tell the dashboard once interface 4 has a line for it. */
+/* One hold while enrolling (enrol.h): said on the debug serial and told to the dashboard (link.h). The line
+ * goes out before enrol_poll() starts on the takes, so it never lands inside one. */
 static void finish_try(void)
 {
   static const char *const said[] = {
@@ -138,7 +138,17 @@ static void finish_try(void)
       [ENROL_MISMATCHED] = "unlike the others: do it again",
       [ENROL_COMMON_SHAPE] = "too close to a common shape: start again with another gesture",
   };
+  static const link_try_t told[] = {
+      [ENROL_TAKEN] = LINK_TRY_TAKEN,
+      [ENROL_AGAIN] = LINK_TRY_AGAIN,
+      [ENROL_MISMATCHED] = LINK_TRY_REDO,
+      [ENROL_COMMON_SHAPE] = LINK_TRY_COMMON,
+      [ENROL_AGREED] = LINK_TRY_AGREED,
+  };
   enrol_hold_t result = enrol_hold(&enrol, recording, recorded);
+  // n is the try just kept, the last of the five, or the one the next hold fills
+  int n = result == ENROL_TAKEN ? enrol.next : result == ENROL_AGREED ? SECRET_TRIES : enrol.next + 1;
+  link_send_try(enrol.slot, told[result], n);
   if (result == ENROL_AGREED)
     printf("ENROL all %d agree, sending them\r\n", SECRET_TRIES);
   else
@@ -271,6 +281,8 @@ static void service_link(void)
   int enrolled = enrol_poll(&enrol, HAL_GetTick);
   if (enrolled != 0)
     printf(enrolled > 0 ? "ENROLLED slot %ld\r\n" : "ENROL FAILED, slot %ld\r\n", (long)enrol.slot);
+  if (enrolled < 0)  // else the dashboard waits for takes that will not come
+    link_send_try(enrol.slot, LINK_TRY_FAILED, SECRET_TRIES);
 
   uint32_t quiet = HAL_GetTick() - lock_state_ms;
   if ((lock_state == LOCK_REBUILDING && quiet > REBUILD_SILENCE_MS) ||

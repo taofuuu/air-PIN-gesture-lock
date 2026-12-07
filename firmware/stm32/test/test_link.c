@@ -69,6 +69,17 @@ static void test_outgoing_messages(void)
   link_send_rec_answer(2147483647, 5, 1);
   link_send_rec_answer(0, 1, 0);
   assert(strcmp(tx_capture, "REC OK 2147483647 5\nREC FAIL 0 1\n") == 0);
+
+  /* An enrolment hold's outcome, for the dashboard: the longest line must fit LINK_TX_BUF_SIZE */
+  reset_tx();
+  link_send_try(7, LINK_TRY_TAKEN, 2);
+  link_send_try(7, LINK_TRY_AGAIN, 3);
+  link_send_try(7, LINK_TRY_REDO, 4);
+  link_send_try(7, LINK_TRY_COMMON, 1);
+  link_send_try(2147483647, LINK_TRY_AGREED, 5);
+  link_send_try(7, LINK_TRY_FAILED, 5);
+  assert(strcmp(tx_capture, "TRY 7 TAKEN 2\nTRY 7 AGAIN 3\nTRY 7 REDO 4\nTRY 7 COMMON 1\nTRY 2147483647 AGREED 5\n"
+                            "TRY 7 FAILED 5\n") == 0);
 }
 
 static void test_incoming_open_command(void)
